@@ -349,6 +349,7 @@ body.is-placing-spot .map-marker { pointer-events: none; }
 @media (max-width: 500px) {
   .map-header { flex-wrap: wrap; }
   .map-header-actions { justify-content: flex-start; }
+  .editor-more { margin-inline-start: auto; }
   .layout-properties input { width: 4.1rem; }
 }
 
