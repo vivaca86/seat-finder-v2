@@ -1,0 +1,112 @@
+const groupFurniture = new Set(["desk", "table", "chair"]);
+
+function layoutRefKey({ kind, id, legacySeatId }) {
+  return `${kind}:${legacySeatId ? "legacy:" : ""}${id}`;
+}
+
+function validDeskGroup(group) {
+  return group && typeof group.id === "string" && ["parts", "spots"].every(key =>
+    Array.isArray(group[key]) && group[key].every(id => typeof id === "string"));
+}
+
+function canGroupFurniture(object) {
+  return object.kind === "desk" || object.kind === "table";
+}
+
+function normalizeDeskGroups(groups, layout, floor) {
+  if (!groups.length) return groups;
+  const parts = layout.objects ?? floors.get(floor).plan.objects;
+  const furniture = new Map(parts.filter(part => groupFurniture.has(part.kind)).map(part => [part.id, part]));
+  const spots = new Set(allSeatSpots(layout, floor).map(spot => spot.id));
+  const usedParts = new Set(), usedSpots = new Set();
+  const normalized = [];
+  for (const group of groups) {
+    const partIds = [...new Set(group.parts)].filter(id => furniture.has(id) && !usedParts.has(id));
+    const spotIds = [...new Set(group.spots)].filter(id => spots.has(id) && !usedSpots.has(id));
+    if (partIds.length + spotIds.length < 2 || !partIds.some(id => canGroupFurniture(furniture.get(id)))) continue;
+    partIds.forEach(id => usedParts.add(id));
+    spotIds.forEach(id => usedSpots.add(id));
+    normalized.push({ id: group.id, parts: partIds, spots: spotIds });
+  }
+  return normalized;
+}
+
+function deskGroupContains(group, ref) {
+  return !ref.legacySeatId && (ref.kind === "seat" ? group.spots : group.parts).includes(ref.id);
+}
+
+function selectedDeskGroup(selection, groups = state.groups) {
+  return groups.find(group => group.parts.length + group.spots.length === selection.length &&
+    selection.every(({ ref }) => deskGroupContains(group, ref)));
+}
+
+function expandDeskGroupSelection(refs) {
+  if (state.layoutEdit.individual) return refs;
+  const groups = state.groups.filter(group => refs.some(ref => deskGroupContains(group, ref)));
+  if (!groups.length) return refs;
+  const expanded = new Map(refs.map(ref => [layoutRefKey(ref), ref]));
+  for (const { ref } of layoutItems(state)) {
+    if (groups.some(group => deskGroupContains(group, ref))) expanded.set(layoutRefKey(ref), ref);
+  }
+  return [...expanded.values()];
+}
+
+function groupableLayoutSelection(selection) {
+  return selection.filter(({ ref }) => !ref.legacySeatId && (ref.kind === "seat" || groupFurniture.has(ref.kind)));
+}
+
+function storeDeskGroup(layout, selection, id) {
+  const eligible = groupableLayoutSelection(selection);
+  if (eligible.length < 2 || !eligible.some(({ object }) => canGroupFurniture(object))) {
+    return { error: "책상과 함께 묶을 요소를 선택해 주세요." };
+  }
+  const parts = new Set(eligible.filter(({ seats }) => !seats).map(({ ref }) => ref.id));
+  const spots = new Set(eligible.filter(({ seats }) => seats).map(({ ref }) => ref.id));
+  layout.groups = [...layout.groups.map(group => ({
+    ...group,
+    parts: group.parts.filter(id => !parts.has(id)),
+    spots: group.spots.filter(id => !spots.has(id))
+  })), { id, parts: [...parts], spots: [...spots] }];
+  return { selected: eligible.map(({ ref }) => ref) };
+}
+
+function removeDeskGroups(layout, selection) {
+  const groups = layout.groups.filter(group => !selection.some(({ ref }) => deskGroupContains(group, ref)));
+  if (groups.length === layout.groups.length) return { error: "묶음의 구성이 바뀌었습니다. 다시 선택해 주세요." };
+  layout.groups = groups;
+  return { selected: [] };
+}
+
+function deskGroupCenter(selection, rotation = 0) {
+  const xs = selection.map(({ object }) => object.x), ys = selection.map(({ object }) => object.y);
+  const left = Math.min(...xs), right = Math.max(...xs);
+  const top = Math.min(...ys), bottom = Math.max(...ys);
+  return { x: (left + right) / 2, y: (top + bottom) / 2, width: right - left + 12, height: bottom - top + 12, rotation };
+}
+
+function rotateDeskGroup(selection, center) {
+  const angle = center.rotation * Math.PI / 180;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  return selection.map(item => {
+    const x = item.object.x - center.x, y = item.object.y - center.y;
+    return { ...item, object: { ...item.object, x: center.x + x * cos - y * sin, y: center.y + x * sin + y * cos,
+      rotation: ((item.object.rotation + center.rotation) % 360 + 540) % 360 - 180 } };
+  });
+}
+
+function visibleDeskGroupRotation() {
+  const draft = state.layoutEdit?.properties;
+  if (!draft?.groupId) return null;
+  const selection = selectedLayoutItems();
+  if (selectedDeskGroup(selection)?.id !== draft.groupId) return null;
+  const anchor = deskGroupCenter(selection, draft.rotation);
+  const items = rotateDeskGroup(selection, anchor);
+  const spots = new Map(), seats = new Map();
+  for (const item of items) {
+    if (!item.seats) continue;
+    const position = mapView.plan.fromBoard(item.object);
+    if (item.seats.spot) spots.set(item.seats.spot.id, position);
+    for (const seat of item.seats.seats) seats.set(seat.id, position);
+  }
+  return { items, anchor, spots, seats };
+}

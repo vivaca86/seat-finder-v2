@@ -1,0 +1,968 @@
+const floors = new Map([
+  ["4", { plan: floorPlan, spots: seatSpots, zones: ["4N", "4S"] }],
+  ...Object.entries(additionalSeatCoordinates).map(([number, coordinates]) => additionalFloor(number, coordinates))
+]);
+const initialFloor = floors.keys().next().value;
+const seatPrefix = /^([1-9]\d*)[ -]*([NS])/;
+const codeOrder = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });
+const byId = id => document.getElementById(id);
+const ui = {
+  mode: byId("switch-mode"), modeLabel: byId("switch-mode-label"),
+  registerPageTitle: byId("register-page-title"),
+  findPanel: byId("find-panel"), searchForm: byId("search-form"), search: byId("search-code"),
+  clearSearch: byId("clear-search"), searchMessage: byId("search-message"), result: byId("search-result"),
+  registerPanel: byId("register-panel"), registerHeading: byId("register-heading"), registerTitle: byId("register-title"),
+  registerForm: byId("register-form"), register: byId("register-code"), registerMessage: byId("register-message"),
+  registerPrefix: byId("register-prefix"),
+  save: byId("save-seat"), cancelEdit: byId("cancel-edit"), showDelete: byId("show-delete"),
+  confirm: byId("delete-confirm"), deleteQuestion: byId("delete-question"),
+  cancelDelete: byId("cancel-delete"), deleteSeat: byId("delete-seat"),
+  registeredPanel: byId("registered-panel"), count: byId("registered-count"), registeredList: byId("registered-list"),
+  mapPanel: byId("map-panel"), mapTitle: byId("map-title"), mapSeatCode: byId("map-seat-code"), mapFooter: byId("map-footer"),
+  floorPicker: byId("floor-picker"), floorToggle: byId("floor-toggle"), floorList: byId("floor-list"),
+  mapCoverage: byId("map-coverage"),
+  stage: byId("map-stage"), canvas: byId("floor-map"), spotMessage: byId("spot-message"),
+  spotTools: byId("spot-tools"), startSpot: byId("start-spot"), startSpotRemoval: byId("start-spot-removal"),
+  spotActions: byId("spot-actions"), saveSpot: byId("save-spot"), cancelSpot: byId("cancel-spot"), spotReview: byId("spot-review"),
+  editorMore: byId("editor-more"),
+  zoomIn: byId("zoom-in"), zoomOut: byId("zoom-out"), reset: byId("map-reset"),
+  storageMessage: byId("storage-message"), landmarkLegend: byId("landmark-legend")
+};
+
+const state = {
+  mode: "find", floor: initialFloor, seats: [], customSpots: [], removedSpotIds: [], selectedId: null, query: "", draft: null,
+  spotEdit: null, layoutEdit: null, batch: null, photoEdit: null, objects: null, groups: [], confirming: false, busy: false
+};
+const smallScreen = window.matchMedia("(max-width: 760px)");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+const mapView = new MapView(ui.stage, byId("marker-layer"), {
+  plan: floors.get(initialFloor).plan,
+  pick: pickSeatLocation,
+  selectRegion(start, end) {
+    if (state.photoEdit) pickPhotoRegion(start, end);
+    else pickLayoutArea(start, end);
+  },
+  zoomChange(zoom, min, max) {
+    ui.zoomIn.disabled = zoom >= max;
+    ui.zoomOut.disabled = zoom <= min;
+  }
+});
+
+function codeText(value) {
+  return value.normalize("NFKC").trim().toUpperCase().replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ");
+}
+
+function codeKey(value) {
+  return codeText(value).replace(/[\s-]/g, "");
+}
+
+function checkedCode(input, zone) {
+  const value = codeText(input);
+  const prefix = seatPrefix.exec(value);
+  const codeZone = prefix ? prefix[1] + prefix[2] : zone;
+  const floor = floors.get(state.floor);
+  if (!floor.zones.includes(codeZone)) return { error: `${state.floor}층 좌석 번호를 입력하세요.` };
+  const suffix = prefix ? value.slice(prefix[0].length) : value;
+  if (!codeKey(suffix)) return { error: `${codeZone} 뒤의 좌석 번호를 입력하세요.` };
+  const code = codeZone + suffix;
+  return code.length > ui.register.maxLength ? { error: "좌석 번호를 48자 이내로 입력하세요." } : { code, zone: codeZone };
+}
+
+function legacyArea(id, floor = state.floor) {
+  return floors.get(floor).plan.landmarkAreas?.find(area => area.id === id);
+}
+
+function validSeat(seat, floor, zones) {
+  if (!seat || typeof seat.id !== "string" || typeof seat.code !== "string" || !zones.includes(seat.zone)) return false;
+  if (seat.areaId !== undefined) return legacyArea(seat.areaId, floor)?.zone === seat.zone;
+  return Number.isFinite(seat.x) && Number.isFinite(seat.y);
+}
+
+function allSeatSpots({ customSpots, removedSpotIds } = state, floor = state.floor) {
+  const removed = new Set(removedSpotIds);
+  return [...floors.get(floor).spots.filter(spot => !removed.has(spot.id)), ...customSpots];
+}
+
+function claimedSpotId(seat, points) {
+  if (seat.areaId) return null;
+  // Older registrations stored the actual click without an identifier for the chair.
+  return seat.spotId ?? nearestSeatSpot(points, seat, 21)?.id;
+}
+
+function storageKeys(floor = state.floor) {
+  const base = `seat-finder.floor-${floor}`;
+  return { seats: `${base}.v1`, spots: `${base}.custom-spots.v1`, layout: `${base}.layout.v2` };
+}
+
+function emptySeatData() {
+  return { seats: [], customSpots: [], removedSpotIds: [], objects: null, groups: [] };
+}
+
+function validateSeatData(layout, floor) {
+  const { plan, zones } = floors.get(floor);
+  const { seats, customSpots, removedSpotIds, objects = null, groups = [] } = layout;
+  if (!Array.isArray(seats) || !seats.every(seat => validSeat(seat, floor, zones)) ||
+      !Array.isArray(removedSpotIds) || !removedSpotIds.every(id => typeof id === "string") ||
+      !Array.isArray(customSpots) || customSpots.some(spot => !spot || typeof spot.id !== "string" ||
+        !Number.isFinite(spot.x) || !Number.isFinite(spot.y) || !zones.includes(spot.zone)) ||
+      !Array.isArray(groups) || !groups.every(validDeskGroup) || new Set(groups.map(group => group.id)).size !== groups.length ||
+      (objects !== null && (!Array.isArray(objects) || !objects.every(isLayoutPart) ||
+        new Set(objects.map(object => object.id)).size !== objects.length))) {
+    throw new Error("Invalid saved seat layout");
+  }
+  seats.sort((a, b) => codeOrder.compare(a.code, b.code));
+  const furniture = objects && plan.upgradeWorktops ? plan.upgradeWorktops(objects) : objects;
+  const saved = { seats, customSpots, removedSpotIds, objects: furniture };
+  return { ...saved, groups: normalizeDeskGroups(groups, saved, floor) };
+}
+
+function readLocalSeatData(floor) {
+  const keys = storageKeys(floor);
+  const raw = localStorage.getItem(keys.layout);
+  return validateSeatData(raw === null ? {
+    seats: JSON.parse(localStorage.getItem(keys.seats) ?? "[]"),
+    customSpots: JSON.parse(localStorage.getItem(keys.spots) ?? "[]"),
+    removedSpotIds: []
+  } : JSON.parse(raw), floor);
+}
+
+function readSeatData(floor = state.floor) {
+  const record = seatSync.records.get(floor);
+  return record ? validateSeatData(JSON.parse(record.layout), floor) : emptySeatData();
+}
+
+function refreshSeatData() {
+  try {
+    Object.assign(state, readSeatData());
+    showMessage(ui.storageMessage, "");
+  } catch {
+    showMessage(ui.storageMessage, "저장된 좌석 정보를 읽을 수 없습니다.", "error");
+  }
+}
+
+async function updateSeatData(update) {
+  const floor = state.floor;
+  if (!seatSync.canEdit) return { error: "상단에서 편집 비밀번호를 입력해 주세요." };
+  if (seatSync.status !== "ready") return { error: "공유 저장에 연결되면 다시 저장하세요." };
+  try {
+    const result = await seatSync.store.updateCloudFloor(floor, (saved, revision) => {
+      const layout = saved ? validateSeatData(saved, floor) : emptySeatData();
+      const result = update(layout, revision) ?? {};
+      if (result.error) return result;
+      layout.groups = normalizeDeskGroups(layout.groups, layout, floor);
+      layout.seats.sort((a, b) => codeOrder.compare(a.code, b.code));
+      return { ...result, layout };
+    });
+    if (!result.error) {
+      acceptSharedFloor(floor, result.record);
+      if (state.floor === floor) refreshSeatData();
+    }
+    return result;
+  } catch (error) {
+    if (error.code !== "permission-denied") throw error;
+    setSeatEditor(false);
+    return { error: "상단에서 편집 비밀번호를 다시 입력해 주세요." };
+  }
+}
+
+function element(tag, className, content) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (content) node.textContent = content;
+  return node;
+}
+
+function showMessage(node, message, kind = "") {
+  node.hidden = !message;
+  node.textContent = message;
+  node.dataset.kind = kind;
+}
+
+function seatList(seats, onSelect, activeId) {
+  const list = element("ul", "seat-list");
+  for (const seat of seats) {
+    const item = element("li");
+    const button = element("button", "seat-row");
+    button.type = "button";
+    if (seat.id === activeId) button.setAttribute("aria-current", "true");
+    const tag = element("span", "zone-tag", seat.zone);
+    tag.dataset.side = seat.zone.slice(-1);
+    tag.setAttribute("aria-hidden", "true");
+    const detail = element("span");
+    detail.append(element("strong", "", seat.code));
+    if (seat.areaId) detail.append(element("small", "", "좌석 점 지정 필요"));
+    button.append(tag, detail);
+    button.addEventListener("click", () => onSelect(seat));
+    item.append(button);
+    list.append(item);
+  }
+  return list;
+}
+
+function findMatches(query) {
+  const exact = state.seats.find(seat => codeKey(seat.code) === query);
+  return exact ? [exact] : state.seats.filter(seat => codeKey(seat.code).includes(query));
+}
+
+function requestedFloor(query) {
+  return /^([1-9]\d*)(?:층|F)$/.exec(query)?.[1] ?? null;
+}
+
+function setFloorMenu(open) {
+  const expanded = open && !ui.floorPicker.hidden && !ui.floorToggle.disabled && !ui.mapPanel.hidden;
+  ui.floorList.hidden = !expanded;
+  ui.floorToggle.setAttribute("aria-expanded", String(expanded));
+}
+
+function renderFloorPicker() {
+  const label = `${state.floor}층`;
+  const coverage = floors.get(state.floor).plan.coverageNote;
+  ui.floorToggle.textContent = `${label} 도면`;
+  ui.mapCoverage.textContent = coverage ?? "";
+  ui.mapCoverage.hidden = !coverage;
+  ui.floorPicker.hidden = Boolean(state.spotEdit);
+  ui.floorToggle.disabled = state.busy ||
+    Boolean(state.draft || state.batch || state.photoEdit || state.layoutEdit?.action || state.layoutEdit?.properties);
+  if (ui.floorPicker.hidden || ui.floorToggle.disabled) setFloorMenu(false);
+  ui.mapPanel.setAttribute("aria-label", `${label} 좌석 지도`);
+  ui.canvas.setAttribute("aria-label", `${label} 좌석 지도`);
+  for (const option of ui.floorList.querySelectorAll(".floor-option")) {
+    if (option.dataset.floor === state.floor) option.setAttribute("aria-current", "true");
+    else option.removeAttribute("aria-current");
+  }
+}
+
+function buildFloorOptions() {
+  const items = [...floors.keys()].sort((a, b) => codeOrder.compare(a, b)).map(number => {
+    const item = element("li");
+    const button = element("button", "floor-option", `${number}층`);
+    button.type = "button";
+    button.dataset.floor = number;
+    button.addEventListener("click", () => chooseFloor(number));
+    item.append(button);
+    return item;
+  });
+  ui.floorList.replaceChildren(...items);
+  renderFloorPicker();
+}
+
+function setActiveFloor(number) {
+  const floor = floors.get(number);
+  if (!floor || state.floor === number || state.busy || state.draft || state.spotEdit || state.batch || state.photoEdit ||
+      state.layoutEdit?.action || state.layoutEdit?.properties) return false;
+  Object.assign(state, { floor: number, ...emptySeatData(), selectedId: null });
+  if (state.layoutEdit) resetLayoutEditor();
+  refreshSeatData();
+  mapView.setPlan(floor.plan);
+  renderFloorPicker();
+  return true;
+}
+
+function chooseFloor(number) {
+  if (state.busy || state.draft || state.spotEdit) return;
+  setFloorMenu(false);
+  if (state.mode === "find") {
+    const query = `${number}층`;
+    ui.search.value = query;
+    ui.search.removeAttribute("aria-invalid");
+    showMessage(ui.searchMessage, "");
+    presentQuery(query);
+  } else if (setActiveFloor(number)) {
+    showMessage(ui.registerMessage, "");
+    showMessage(ui.spotMessage, "");
+    renderRegister();
+    renderRegistered();
+    renderPins();
+  }
+  ui.floorToggle.focus({ preventScroll: true });
+}
+
+function renderFind() {
+  ui.clearSearch.hidden = !ui.search.value;
+  if (state.mode !== "find") {
+    ui.findPanel.hidden = true;
+    ui.mapSeatCode.hidden = true;
+    return;
+  }
+  const seat = state.seats.find(entry => entry.id === state.selectedId);
+  const area = seat ? legacyArea(seat.areaId) : null;
+  const floor = requestedFloor(state.query);
+  const hasFloorPlan = floor === state.floor;
+  ui.mapPanel.hidden = !seat && !hasFloorPlan;
+  ui.mapSeatCode.hidden = !seat;
+  ui.mapSeatCode.textContent = seat?.code ?? "";
+  ui.findPanel.hidden = ui.searchMessage.hidden && (seat ? !area : !state.query || hasFloorPlan);
+  if (seat) {
+    ui.result.replaceChildren();
+    if (area) ui.result.append(element("p", "result-landmark", `${area.label} · ${area.landmark}`));
+    return;
+  }
+  if (floor) {
+    ui.result.replaceChildren();
+    if (!hasFloorPlan) ui.result.append(element("p", "empty-copy", `${floor}층 도면이 아직 없습니다.`));
+    return;
+  }
+
+  if (state.query) {
+    const matches = findMatches(state.query);
+    if (matches.length) {
+      ui.result.replaceChildren(element("p", "list-summary", `검색 결과 ${matches.length}석`), seatList(matches, locateSeat));
+    } else {
+      const message = seatSync.status === "ready" || seatSync.records.has(state.floor) ?
+        "일치하는 좌석이 없습니다." : syncSearchMessage();
+      ui.result.replaceChildren(element("p", "empty-copy", message));
+    }
+  } else {
+    ui.result.replaceChildren();
+  }
+}
+
+function presentQuery(query) {
+  const floor = requestedFloor(query);
+  if (floor) setActiveFloor(floor);
+  const fitFloor = floor === state.floor && (ui.mapPanel.hidden || Boolean(state.selectedId) || query !== state.query);
+  state.query = query;
+  state.selectedId = null;
+  renderFind();
+  renderPins();
+  if (fitFloor) mapView.fit();
+}
+
+function hasActiveEditorTool() {
+  return Boolean(state.draft || state.spotEdit || state.layoutEdit || state.batch || state.photoEdit);
+}
+
+function renderRegister() {
+  const { draft, spotEdit, confirming, layoutEdit, batch, photoEdit } = state;
+  const editing = state.mode === "register" && seatSync.canEdit;
+  const awaitingSpot = Boolean(draft?.areaId);
+  const removing = spotEdit?.mode === "remove";
+  const removal = removing ? resolveSpotRemoval(spotEdit.point) : null;
+  document.body.classList.toggle("is-point-entry", editing && !confirming);
+  document.body.classList.toggle("is-placing-spot", spotEdit?.mode === "add");
+  ui.registerPanel.hidden = state.mode !== "register" || Boolean(layoutEdit || batch || photoEdit) ||
+    (!draft && ui.registerMessage.hidden);
+  ui.registeredPanel.hidden = state.mode !== "register" || Boolean(layoutEdit || photoEdit);
+  ui.registerHeading.hidden = !draft;
+  ui.registerTitle.textContent = confirming ? "삭제 확인" : awaitingSpot ? "좌석 점 지정 필요" : draft?.id ? "좌석 수정" : "번호 입력";
+  ui.mapTitle.hidden = !spotEdit;
+  ui.mapTitle.textContent = removing ? "좌석 점 삭제" : "좌석 점 추가";
+  ui.spotTools.hidden = !editing || hasActiveEditorTool();
+  ui.editorMore.hidden = ui.spotTools.hidden;
+  if (ui.editorMore.hidden) ui.editorMore.open = false;
+  ui.spotActions.hidden = !spotEdit;
+  ui.saveSpot.disabled = state.busy || !(removing ? removal : spotEdit?.point);
+  ui.saveSpot.textContent = removing ? "이 좌석 삭제" : "이 위치에 추가";
+  ui.saveSpot.classList.toggle("button-danger", removing);
+  ui.saveSpot.classList.toggle("button-primary", !removing);
+  const codes = removal?.seats.map(seat => seat.code).join(", ");
+  showMessage(ui.spotReview, codes ? `함께 삭제될 번호 ${codes}` : "");
+  renderFloorPicker();
+  renderLayoutEditor();
+  renderBatchEntry();
+  renderPhotoReview();
+  renderFloorUndo();
+  ui.registerForm.hidden = !draft || confirming;
+  ui.confirm.hidden = !confirming;
+  if (!draft) return;
+  const { zones } = floors.get(state.floor);
+  if (ui.registerPrefix.options[0]?.value !== zones[0]) {
+    ui.registerPrefix.replaceChildren(...zones.map(zone => new Option(zone, zone)));
+  }
+  ui.registerPrefix.value = draft.zone;
+  ui.save.textContent = draft.id ? "저장하기" : "등록하기";
+  ui.save.disabled = state.busy || awaitingSpot;
+  ui.showDelete.hidden = !draft.id && !removableSpot(draft);
+  ui.showDelete.textContent = draft.id ? "등록 번호 삭제" : "추가한 좌석 점 삭제";
+}
+
+function renderRegistered() {
+  ui.count.textContent = `${state.seats.length}석`;
+  ui.registeredList.replaceChildren(state.seats.length ? seatList(state.seats, editSeat, state.draft?.id ?? state.selectedId) :
+    element("p", "empty-copy", "등록된 좌석이 없습니다."));
+}
+
+function renderPins() {
+  const photoLayout = photoPreviewLayout();
+  const layout = photoLayout ?? state;
+  const groupRotation = visibleDeskGroupRotation();
+  const floorSpots = allSeatSpots(layout);
+  const points = groupRotation ? floorSpots.map(spot => ({ ...spot, ...groupRotation.spots.get(spot.id) })) : floorSpots;
+  const selected = layout.seats.find(seat => seat.id === state.selectedId);
+  const searching = state.mode === "find";
+  const editing = Boolean(state.layoutEdit);
+  const area = legacyArea(searching ? selected?.areaId : state.draft?.areaId);
+  ui.landmarkLegend.hidden = !area;
+  mapView.setLandmarkArea(area);
+  const visibleSeats = searching ? (selected ? [selected] : []) : layout.seats;
+  const pointSeats = visibleSeats.filter(seat => !seat.areaId)
+    .map(seat => groupRotation?.seats.has(seat.id) ? { ...seat, ...groupRotation.seats.get(seat.id) } : seat);
+  const pointDraft = state.draft?.areaId ? null : state.draft;
+  let targets = [];
+  const removing = state.spotEdit?.mode === "remove";
+  if (!searching && !state.confirming && !state.photoEdit) {
+    targets = points;
+    if (!removing && !editing) {
+      const occupied = new Set(pointSeats.filter(seat => seat.id !== pointDraft?.id).map(seat => claimedSpotId(seat, points)));
+      targets = points.filter(spot => !occupied.has(spot.id));
+    }
+  }
+  mapView.setSeatLayout(points, targets, !editing);
+  mapView.setPhotoReference(state.photoEdit && !photoLayout ? state.photoEdit : null);
+  if (photoLayout) mapView.setFloorParts(activeFloorParts(photoLayout), []);
+  else renderLayoutDrawing(groupRotation);
+  const preview = state.spotEdit?.point;
+  const label = removing ? "삭제 위치" : "추가 위치";
+  const markerDraft = preview ? { ...preview, removal: removing, label: `${preview.zone} ${label}` } : pointDraft;
+  mapView.setMarkers(pointSeats, state.selectedId, markerDraft, id => {
+    if (state.photoEdit) {
+      const position = visibleSeats.find(seat => seat.id === id);
+      if (position) pickPhotoPoint(position);
+      return;
+    }
+    if (state.batch) {
+      showMessage(batchUI.message, "미등록 좌석 점을 선택해 주세요.", "error");
+      return;
+    }
+    const seat = state.seats.find(item => item.id === id);
+    if (!seat) return;
+    if (state.mode === "find") locateSeat(seat);
+    else if (state.layoutEdit) pickRegisteredLayoutSeat(seat);
+    else if (state.spotEdit?.mode === "remove" && !state.busy) {
+      const activePoints = allSeatSpots();
+      const spotId = claimedSpotId(seat, activePoints);
+      const spot = activePoints.find(item => item.id === spotId);
+      previewSpotRemoval(spot ?? { x: seat.x, y: seat.y, zone: seat.zone, legacySeatId: seat.id });
+    } else editSeat(seat);
+  });
+}
+
+function changeMode(mode) {
+  if (state.busy || state.mode === mode) return;
+  const registering = mode === "register";
+  state.mode = mode;
+  state.draft = null;
+  state.spotEdit = null;
+  state.layoutEdit = null;
+  state.batch = null;
+  state.photoEdit = null;
+  state.confirming = false;
+  state.selectedId = null;
+  state.query = "";
+  document.body.dataset.mode = mode;
+  const actionLabel = registering ? "자리 찾기" : "좌석 편집";
+  ui.mode.setAttribute("aria-label", actionLabel);
+  ui.mode.title = actionLabel;
+  ui.modeLabel.textContent = registering ? "자리 찾기" : "편집";
+  ui.mode.querySelector(".icon").className = `icon ${registering ? "icon-search" : "icon-menu"}`;
+  ui.searchForm.hidden = registering;
+  ui.registerPageTitle.hidden = !registering;
+  ui.registeredPanel.hidden = !registering;
+  ui.mapPanel.hidden = !registering;
+  ui.mapFooter.hidden = !registering;
+  ui.search.value = "";
+  showMessage(ui.searchMessage, "");
+  showMessage(ui.registerMessage, "");
+  showMessage(ui.spotMessage, "");
+  ui.search.removeAttribute("aria-invalid");
+  setFloorMenu(false);
+  renderFind();
+  renderRegister();
+  renderRegistered();
+  renderPins();
+  renderSeatSync();
+  if (registering) mapView.fit();
+  (registering ? ui.canvas : ui.search).focus({ preventScroll: true });
+}
+
+function focusArea(area) {
+  const { x, y, width, height } = area.bounds;
+  mapView.focusBounds({ x: x - 220, y: y - 160, width: width + 440, height: height + 320 });
+}
+
+function locateSeat(seat, fillInput = true) {
+  const shouldFit = state.selectedId !== seat.id || ui.mapPanel.hidden;
+  state.selectedId = seat.id;
+  if (fillInput) ui.search.value = seat.code;
+  showMessage(ui.searchMessage, "");
+  ui.search.removeAttribute("aria-invalid");
+  renderFind();
+  renderPins();
+  if (shouldFit) mapView.fit();
+}
+
+function focusRegister(pointerType) {
+  if (pointerType === "touch" || (pointerType === "list" && smallScreen.matches)) {
+    ui.register.scrollIntoView({ block: "center", behavior: reducedMotion.matches ? "instant" : "smooth" });
+    return;
+  }
+  ui.register.focus({ preventScroll: true });
+  const end = ui.register.value.length;
+  ui.register.setSelectionRange(end, end);
+}
+
+function clearRegisterMessage() {
+  ui.register.removeAttribute("aria-invalid");
+  showMessage(ui.registerMessage, "");
+}
+
+function selectDraft(location, value, pointerType) {
+  state.draft = location;
+  state.confirming = false;
+  state.selectedId = null;
+  ui.register.value = value;
+  clearRegisterMessage();
+  showMessage(ui.spotMessage, "");
+  renderRegister();
+  renderRegistered();
+  renderPins();
+  focusRegister(pointerType);
+}
+
+function pickSeatLocation(point, pointerType) {
+  if (state.mode !== "register" || !seatSync.canEdit || state.busy || state.confirming) return;
+  if (state.photoEdit) {
+    pickPhotoPoint(point);
+    return;
+  }
+  if (state.layoutEdit) {
+    pickLayoutLocation(point, pointerType);
+    return;
+  }
+  if (state.spotEdit?.mode === "add") {
+    previewSpot(point, pointerType);
+    return;
+  }
+  const spot = mapView.seatTargetAt(point);
+  if (!spot) return;
+  if (state.batch) {
+    void registerBatchSpot(spot);
+    return;
+  }
+  if (state.spotEdit?.mode === "remove") {
+    previewSpotRemoval(spot, pointerType);
+    return;
+  }
+  const previous = state.draft;
+  const { id: spotId, x, y } = spot;
+  const keepZone = Boolean(previous?.id || previous?.keepZone);
+  const zone = keepZone ? previous.zone : spot.zone;
+  selectDraft({ id: previous?.id ?? null, spotId, x, y, zone, keepZone }, previous ? ui.register.value : "", pointerType);
+}
+
+function editSeat(seat) {
+  if (state.busy || state.confirming || state.spotEdit || state.layoutEdit || state.batch || state.photoEdit) return;
+  const area = legacyArea(seat.areaId);
+  if (area) focusArea(area);
+  else mapView.focus(seat);
+  if (!seatSync.canEdit) {
+    state.selectedId = seat.id;
+    renderRegistered();
+    renderPins();
+    return;
+  }
+  selectDraft({ ...seat }, seat.code.slice(seat.zone.length), "list");
+}
+
+function closeDraft(message = "") {
+  state.draft = null;
+  state.confirming = false;
+  ui.register.value = "";
+  ui.register.removeAttribute("aria-invalid");
+  showMessage(ui.registerMessage, message, message ? "success" : "");
+  showMessage(ui.spotMessage, "");
+  renderRegister();
+  renderRegistered();
+  renderPins();
+  ui.canvas.focus({ preventScroll: true });
+}
+
+function setBusy(value) {
+  state.busy = value;
+  ui.registerPrefix.disabled = value;
+  ui.save.disabled = value || Boolean(state.draft?.areaId);
+  ui.deleteSeat.disabled = value;
+  ui.cancelEdit.disabled = value;
+  ui.cancelDelete.disabled = value;
+  ui.startSpot.disabled = value;
+  ui.startSpotRemoval.disabled = value;
+  const point = state.spotEdit?.point;
+  ui.saveSpot.disabled = value || !point || (state.spotEdit.mode === "remove" && !resolveSpotRemoval(point));
+  ui.cancelSpot.disabled = value;
+  renderFloorPicker();
+  renderLayoutEditor();
+  renderBatchEntry();
+  renderPhotoReview();
+  renderSeatSync();
+}
+
+function removableSpot(draft) {
+  if (!draft || draft.id) return null;
+  return state.customSpots.find(spot => spot.id === draft.spotId);
+}
+
+function spotAlreadyMarked(point, seats, points) {
+  const radius = 14;
+  return Boolean(nearestSeatSpot(points, point, radius)) ||
+    seats.some(seat => !seat.areaId && Math.hypot(seat.x - point.x, seat.y - point.y) <= radius);
+}
+
+function resolveSpotRemoval(point, layout = state) {
+  if (!point) return null;
+  const points = allSeatSpots(layout);
+  if (point.legacySeatId) {
+    const seat = layout.seats.find(item => item.id === point.legacySeatId);
+    if (!seat || seat.areaId) return null;
+    const id = claimedSpotId(seat, points);
+    return points.some(spot => spot.id === id) ? null : { spot: null, seats: [seat] };
+  }
+  const spot = points.find(item => item.id === point.id);
+  if (!spot) return null;
+  const seats = layout.seats.filter(seat => claimedSpotId(seat, points) === spot.id);
+  return { spot, seats };
+}
+
+function applySpotRemoval(layout, { spot, seats }) {
+  if (spot) {
+    const index = layout.customSpots.findIndex(item => item.id === spot.id);
+    if (index >= 0) layout.customSpots.splice(index, 1);
+    else layout.removedSpotIds.push(spot.id);
+  }
+  const ids = new Set(seats.map(seat => seat.id));
+  layout.seats = layout.seats.filter(seat => !ids.has(seat.id));
+}
+
+function previewSpot(point, pointerType) {
+  const position = { x: Math.round(point.x), y: Math.round(point.y) };
+  const zone = mapView.plan.floorZone(position);
+  let message = "";
+  if (!zone) message = "도면 밖입니다.";
+  else if (spotAlreadyMarked(position, state.seats, allSeatSpots())) message = "이미 좌석 점이 표시된 위치입니다.";
+
+  state.spotEdit.point = message ? null : { ...position, zone };
+  showMessage(ui.spotMessage, message, message ? "error" : "");
+  renderRegister();
+  renderPins();
+  if (!message && pointerType === "keyboard") ui.saveSpot.focus({ preventScroll: true });
+}
+
+function previewSpotRemoval(point, pointerType) {
+  const removal = resolveSpotRemoval(point);
+  state.spotEdit.point = removal ? point : null;
+  showMessage(ui.spotMessage, removal ? "" : "삭제할 좌석 점을 다시 선택하세요.", removal ? "" : "error");
+  renderRegister();
+  renderPins();
+  if (removal && pointerType === "keyboard") ui.saveSpot.focus({ preventScroll: true });
+}
+
+function spotEditButton(mode) {
+  return mode === "remove" ? ui.startSpotRemoval : ui.startSpot;
+}
+
+function finishSpotEdit(message = "") {
+  const mode = state.spotEdit?.mode;
+  state.spotEdit = null;
+  showMessage(ui.spotMessage, message);
+  renderRegister();
+  renderRegistered();
+  renderPins();
+  if (!state.busy) spotEditButton(mode).focus({ preventScroll: true });
+}
+
+function startSpotEdit(mode) {
+  if (state.mode !== "register" || !seatSync.canEdit || state.draft || state.spotEdit || state.layoutEdit || state.busy) return;
+  state.spotEdit = { mode, point: null };
+  showMessage(ui.registerMessage, "");
+  showMessage(ui.spotMessage, "");
+  renderRegister();
+  renderPins();
+  ui.canvas.focus({ preventScroll: true });
+}
+
+ui.startSpot.addEventListener("click", () => startSpotEdit("add"));
+ui.startSpotRemoval.addEventListener("click", () => startSpotEdit("remove"));
+ui.cancelSpot.addEventListener("click", () => finishSpotEdit());
+ui.saveSpot.addEventListener("click", async () => {
+  const edit = state.spotEdit;
+  if (!edit?.point || state.busy) return;
+  const { mode, point } = edit;
+  const removing = mode === "remove";
+  const previewedRemoval = removing ? resolveSpotRemoval(point) : null;
+  if (removing && !previewedRemoval) return;
+  setBusy(true);
+  try {
+    const { error } = await updateSeatData(layout => {
+      if (removing) {
+        const removal = resolveSpotRemoval(point, layout);
+        if (!removal || JSON.stringify(removal.seats) !== JSON.stringify(previewedRemoval.seats)) {
+          return { error: "좌석 정보가 바뀌었습니다. 삭제할 좌석을 다시 확인하세요." };
+        }
+        applySpotRemoval(layout, removal);
+      } else {
+        if (spotAlreadyMarked(point, layout.seats, allSeatSpots(layout))) return { error: "이미 좌석 점이 표시된 위치입니다." };
+        layout.customSpots.push({ id: `manual-${crypto.randomUUID()}`, ...point });
+      }
+    });
+    if (error) {
+      refreshSeatData();
+      if (removing) edit.point = null;
+      showMessage(ui.spotMessage, error, "error");
+      renderRegister();
+      renderRegistered();
+      renderPins();
+    } else {
+      finishSpotEdit(removing ? "선택한 좌석을 삭제했습니다." : "좌석 점을 추가했습니다.");
+    }
+  } catch {
+    showMessage(ui.spotMessage, "좌석 점을 반영할 수 없습니다. 공유 저장 연결을 확인하세요.", "error");
+  } finally {
+    setBusy(false);
+    if (!state.spotEdit) spotEditButton(mode).focus({ preventScroll: true });
+  }
+});
+
+ui.mode.addEventListener("click", () => {
+  changeMode(state.mode === "register" ? "find" : "register");
+});
+ui.editorMore.addEventListener("click", event => {
+  if (event.target.closest("button")) ui.editorMore.open = false;
+});
+ui.floorToggle.addEventListener("click", () => setFloorMenu(ui.floorList.hidden));
+ui.floorPicker.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !ui.floorList.hidden) {
+    event.preventDefault();
+    setFloorMenu(false);
+    ui.floorToggle.focus({ preventScroll: true });
+    return;
+  }
+  if (!["ArrowDown", "ArrowUp"].includes(event.key) || ui.floorToggle.disabled) return;
+  event.preventDefault();
+  setFloorMenu(true);
+  const options = Array.from(ui.floorList.querySelectorAll(".floor-option"));
+  const current = options.indexOf(document.activeElement);
+  const direction = event.key === "ArrowDown" ? 1 : -1;
+  const next = current < 0 ? (direction === 1 ? 0 : options.length - 1) : (current + direction + options.length) % options.length;
+  options[next]?.focus();
+});
+ui.floorPicker.addEventListener("focusout", event => {
+  if (!ui.floorPicker.contains(event.relatedTarget)) setFloorMenu(false);
+});
+document.addEventListener("pointerdown", event => {
+  if (!ui.floorList.hidden && !ui.floorPicker.contains(event.target)) setFloorMenu(false);
+  if (ui.editorMore.open && !ui.editorMore.contains(event.target)) ui.editorMore.open = false;
+});
+
+function updateSearchInput(event) {
+  if (event.isComposing) return;
+  ui.search.removeAttribute("aria-invalid");
+  showMessage(ui.searchMessage, "");
+  const query = codeKey(ui.search.value);
+  if (requestedFloor(query)) {
+    presentQuery(query);
+    return;
+  }
+  const floor = seatPrefix.exec(query)?.[1];
+  if (floor) setActiveFloor(floor);
+  const exact = query && state.seats.find(seat => codeKey(seat.code) === query);
+  if (exact) {
+    state.query = query;
+    locateSeat(exact, false);
+  } else {
+    presentQuery("");
+  }
+}
+ui.search.addEventListener("input", updateSearchInput);
+ui.search.addEventListener("compositionend", updateSearchInput);
+ui.searchForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const query = codeKey(ui.search.value);
+  if (!query) {
+    ui.search.setAttribute("aria-invalid", "true");
+    showMessage(ui.searchMessage, "좌석 번호 또는 층을 입력하세요.", "error");
+    ui.search.focus();
+  } else {
+    ui.search.removeAttribute("aria-invalid");
+    showMessage(ui.searchMessage, "");
+    const floor = seatPrefix.exec(query)?.[1];
+    if (floor) setActiveFloor(floor);
+    const matches = requestedFloor(query) ? [] : findMatches(query);
+    if (matches.length === 1) {
+      state.query = query;
+      locateSeat(matches[0]);
+      return;
+    }
+  }
+  presentQuery(query);
+});
+
+ui.clearSearch.addEventListener("click", () => {
+  ui.search.value = "";
+  ui.search.removeAttribute("aria-invalid");
+  showMessage(ui.searchMessage, "");
+  presentQuery("");
+  ui.search.focus();
+});
+
+function setDraftZone(zone) {
+  if (!state.draft || state.busy || state.confirming) return;
+  state.draft.zone = zone;
+  state.draft.keepZone = true;
+  ui.registerPrefix.value = zone;
+  renderPins();
+}
+
+function updateRegisterNumber(event) {
+  if (event.isComposing || !state.draft || state.busy) return;
+  clearRegisterMessage();
+  const value = codeText(ui.register.value);
+  const prefix = seatPrefix.exec(value);
+  if (prefix?.[1] !== state.floor) return;
+  ui.register.value = value.slice(prefix[0].length);
+  setDraftZone(prefix[1] + prefix[2]);
+}
+
+ui.register.addEventListener("input", updateRegisterNumber);
+ui.register.addEventListener("compositionend", updateRegisterNumber);
+ui.registerPrefix.addEventListener("change", () => {
+  clearRegisterMessage();
+  setDraftZone(ui.registerPrefix.value);
+});
+ui.cancelEdit.addEventListener("click", () => closeDraft());
+
+function storeSeatNumber(layout, draft, code, zone, id) {
+  const { seats } = layout;
+  const index = seats.findIndex(seat => seat.id === draft.id);
+  if (draft.id && index === -1) return { error: "이미 삭제된 좌석입니다. 새 위치를 선택해 등록하세요." };
+  const key = codeKey(code);
+  if (seats.some(seat => seat.id !== draft.id && codeKey(seat.code) === key)) {
+    return { error: "이미 등록된 좌석 번호입니다." };
+  }
+  const { x, y, spotId } = draft;
+  const points = allSeatSpots(layout);
+  const point = spotId ? points.find(spot => spot.id === spotId) : null;
+  if (spotId && !point) {
+    return { error: "이 좌석 점이 삭제되었습니다. 다른 좌석 점을 선택하세요." };
+  }
+  if (!draft.id && point && (point.x !== x || point.y !== y)) {
+    return { error: "좌석 점의 위치가 바뀌었습니다. 도면에서 다시 선택해 주세요." };
+  }
+  if (spotId && seats.some(seat => seat.id !== draft.id && claimedSpotId(seat, points) === spotId)) {
+    return { error: "이 좌석 점은 이미 등록되어 있습니다. 다른 좌석 점을 선택하세요." };
+  }
+  const seat = { id, code, zone, x, y, spotId };
+  if (index === -1) seats.push(seat);
+  else seats[index] = seat;
+}
+
+ui.registerForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const draft = state.draft;
+  if (!draft || draft.areaId || state.busy || state.confirming) return;
+  const { code, zone, error } = checkedCode(ui.register.value, draft.zone);
+  if (error) {
+    ui.register.setAttribute("aria-invalid", "true");
+    showMessage(ui.registerMessage, error, "error");
+    ui.register.focus();
+    return;
+  }
+  setBusy(true);
+  try {
+    const id = draft.id ?? crypto.randomUUID();
+    const { error: writeError } = await updateSeatData(layout => storeSeatNumber(layout, draft, code, zone, id));
+    if (writeError) {
+      ui.register.setAttribute("aria-invalid", "true");
+      showMessage(ui.registerMessage, writeError, "error");
+      ui.register.focus();
+    } else {
+      closeDraft(`${code} 좌석을 ${draft.id ? "수정" : "등록"}했습니다.`);
+    }
+  } catch {
+    showMessage(ui.registerMessage, "좌석을 저장할 수 없습니다. 공유 저장 연결을 확인하세요.", "error");
+  } finally {
+    setBusy(false);
+  }
+});
+
+ui.showDelete.addEventListener("click", () => {
+  const seat = state.seats.find(item => item.id === state.draft?.id);
+  if (state.busy || (!seat && !removableSpot(state.draft))) return;
+  state.confirming = true;
+  ui.deleteQuestion.textContent = seat ? `${seat.code} 등록 번호를 삭제할까요?` : "추가한 좌석 점을 삭제할까요?";
+  showMessage(ui.registerMessage, "");
+  renderRegister();
+  renderPins();
+  ui.cancelDelete.focus();
+});
+ui.cancelDelete.addEventListener("click", () => {
+  state.confirming = false;
+  renderRegister();
+  renderPins();
+  ui.showDelete.focus();
+});
+ui.deleteSeat.addEventListener("click", async () => {
+  const id = state.draft?.id;
+  const spot = removableSpot(state.draft);
+  if ((!id && !spot) || state.busy || !state.confirming) return;
+  setBusy(true);
+  try {
+    const result = await updateSeatData(layout => {
+      if (id) {
+        layout.seats = layout.seats.filter(seat => seat.id !== id);
+        return;
+      }
+      const removal = resolveSpotRemoval(spot, layout);
+      if (!removal || removal.seats.length) return { error: "좌석 점의 상태가 바뀌었습니다. 도면에서 다시 선택하세요." };
+      applySpotRemoval(layout, removal);
+    });
+    if (result.error) showMessage(ui.registerMessage, result.error, "error");
+    else closeDraft(id ? "등록 번호를 삭제했습니다." : "추가한 좌석 점을 삭제했습니다.");
+  } catch {
+    showMessage(ui.registerMessage, "삭제할 수 없습니다. 공유 저장 연결을 확인하세요.", "error");
+  } finally {
+    setBusy(false);
+  }
+});
+
+ui.zoomIn.addEventListener("click", () => mapView.zoomAt(1.4));
+ui.zoomOut.addEventListener("click", () => mapView.zoomAt(1 / 1.4));
+ui.reset.addEventListener("click", () => mapView.fit());
+
+function renderUpdatedSeatData() {
+  refreshSeatData();
+  if (state.spotEdit?.mode === "remove" && !resolveSpotRemoval(state.spotEdit.point)) state.spotEdit.point = null;
+  const edit = state.layoutEdit;
+  if (edit?.selected.length) {
+    const selection = selectedLayoutItems();
+    const groupId = edit.properties?.groupId;
+    if (selection.length !== edit.selected.length || (groupId && selectedDeskGroup(selection)?.id !== groupId)) {
+      Object.assign(edit, { selected: selection.map(item => item.ref), action: null, point: null, properties: false });
+      showMessage(layoutUI.message, "");
+    }
+  }
+  if (!state.busy && state.mode === "find" && ui.search.value) {
+    const query = codeKey(ui.search.value);
+    const exact = state.seats.find(seat => codeKey(seat.code) === query);
+    if (exact) {
+      state.query = query;
+      locateSeat(exact, false);
+    } else if (state.selectedId) {
+      presentQuery(query);
+    }
+  }
+  renderFind();
+  renderRegister();
+  renderRegistered();
+  renderPins();
+}
+
+refreshSeatData();
+buildFloorOptions();
+bindLayoutEditor();
+bindBatchEntry();
+bindPhotoReview();
+renderFind();
+renderRegister();
+renderRegistered();
+renderPins();
+startSeatSync();
