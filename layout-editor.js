@@ -290,9 +290,10 @@ function openLayoutProperties() {
     input.min = String(Math.min(2, input.valueAsNumber));
   }
   const shapeOptions = {
+    desk: [["", "기본형"], ["curved-workstation", "곡면 상판"]],
     room: [["", "사각형"], ["oval", "타원"], ["south", "아래쪽 곡선"]],
     opening: [["", "사각형"], ["oval", "타원"], ["east", "오른쪽 곡선"], ["south", "아래쪽 곡선"]],
-    table: [["", "사각형"], ["oval", "타원"], ["east", "오른쪽 곡선"], ["south", "아래쪽 곡선"]],
+    table: [["", "사각형"], ["oval", "타원"], ["east", "오른쪽 곡선"], ["south", "아래쪽 곡선"], ["planter", "원형 플랜터"]],
     stairs: [["", "직선"], ["spiral", "나선형"]]
   }[object.kind];
   layoutUI["shape-field"].hidden = !shapeOptions;

@@ -1,4 +1,4 @@
-const groupFurniture = new Set(["desk", "table", "chair"]);
+const groupFurniture = new Set(["desk", "table", "chair", "cabinet"]);
 
 function layoutRefKey({ kind, id, legacySeatId }) {
   return `${kind}:${legacySeatId ? "legacy:" : ""}${id}`;

@@ -21,6 +21,7 @@ const planInk = {
   wall: "#728785", light: "#a0b1ae", room: "#edf2f0", opening: "#e8efee",
   cross: "#c5d3d0", surface: "#dce5e2", edge: "#869d97", seat: "#f7faf8",
   desk: "#e4ece9", deskEdge: "#92a7a0", seam: "#b0c1bb", text: "#425d56",
+  worktop: "#f4f6f3", partition: "#7f908c", planterBench: "#e6dcd2", planterBed: "#d5e2d5",
   edit: "#146758"
 };
 
@@ -61,10 +62,33 @@ class FloorParts {
   }
 }
 
-function partPath(ctx, { width: w, height: h, shape, curve = .5 }, radius = 0) {
+function workstationFront({ width, height, deskEnds = [0, 0] }) {
+  const limit = width * .22;
+  const [left, right] = deskEnds.map(join => Math.max(-limit, Math.min(limit, join * height)));
+  return [-width / 2 + left, width / 2 + right];
+}
+
+function partPath(ctx, object, radius = 0) {
+  const { width: w, height: h, shape, curve = .5 } = object;
   ctx.beginPath();
-  if (shape === "oval" || shape === "spiral") {
+  if (shape === "oval" || shape === "spiral" || shape === "planter") {
     ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+  } else if (shape === "curved-workstation") {
+    const [left, right] = workstationFront(object);
+    const span = right - left;
+    const corner = Math.min(w * .05, h * .14);
+    const center = left + span * .54;
+    ctx.moveTo(-w / 2 + corner, -h / 2);
+    ctx.lineTo(w / 2 - corner, -h / 2);
+    ctx.quadraticCurveTo(w / 2, -h / 2, w / 2, -h / 2 + corner);
+    ctx.lineTo(right, h / 2 - corner);
+    ctx.quadraticCurveTo(right, h / 2, right - corner, h / 2);
+    ctx.bezierCurveTo(right - span * .18, h / 2, center + span * .18, h * .23, center, h * .23);
+    ctx.bezierCurveTo(center - span * .2, h * .23, left + span * .22, h / 2, left + corner, h / 2);
+    ctx.quadraticCurveTo(left, h / 2, left, h / 2 - corner);
+    ctx.lineTo(-w / 2, -h / 2 + corner);
+    ctx.quadraticCurveTo(-w / 2, -h / 2, -w / 2 + corner, -h / 2);
+    ctx.closePath();
   } else if (shape === "east") {
     const bend = w * (curve - .5);
     ctx.moveTo(-w / 2, -h / 2);
@@ -104,6 +128,20 @@ function partLines(ctx, paths, color, width = .8) {
   paintPart(ctx, null, color, width);
 }
 
+function paintPlanterBench(ctx, object) {
+  const { width: w, height: h } = object;
+  partPath(ctx, object);
+  paintPart(ctx, planInk.planterBench, planInk.deskEdge, 1.05);
+  const segments = Array.from({ length: 8 }, (_, index) => {
+    const angle = (index + .5) * Math.PI / 4;
+    return [.33, .49].map(radius => [Math.cos(angle) * w * radius, Math.sin(angle) * h * radius]);
+  });
+  partLines(ctx, segments, planInk.seam, .7);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, w * .33, h * .33, 0, 0, Math.PI * 2);
+  paintPart(ctx, planInk.planterBed, planInk.deskEdge, .85);
+}
+
 function paintFloorPart(ctx, object) {
   const { kind, x, y, width: w, height: h, rotation, label, shape } = object;
   const halfW = w / 2, halfH = h / 2;
@@ -132,12 +170,21 @@ function paintFloorPart(ctx, object) {
       break;
     case "desk":
       partPath(ctx, object, Math.min(4.8, h / 2));
-      paintPart(ctx, planInk.desk, planInk.deskEdge, 1.45);
-      partLines(ctx, [[[-halfW + Math.min(3, w / 4), 0], [halfW - Math.min(3, w / 4), 0]]], planInk.seam);
+      if (shape === "curved-workstation") {
+        paintPart(ctx, planInk.worktop, planInk.deskEdge, .95);
+        partLines(ctx, [[[-w * .45, -halfH], [w * .45, -halfH]]], planInk.partition, Math.min(1.37, h * .19));
+      } else {
+        paintPart(ctx, planInk.desk, planInk.deskEdge, 1.45);
+        partLines(ctx, [[[-halfW + Math.min(3, w / 4), 0], [halfW - Math.min(3, w / 4), 0]]], planInk.seam);
+      }
       break;
     case "table":
     case "sofa":
     case "cabinet":
+      if (kind === "table" && shape === "planter") {
+        paintPlanterBench(ctx, object);
+        break;
+      }
       partPath(ctx, object, kind === "table" ? 3 : 2);
       paintPart(ctx, planInk.surface, planInk.edge, 1.05);
       if (kind === "sofa") partLines(ctx, [[[-halfW + 2, -h * .22], [halfW - 2, -h * .22]]], planInk.edge);
@@ -212,12 +259,18 @@ function partContains(object, point, padding) {
   const x = dx * Math.cos(angle) - dy * Math.sin(angle);
   const y = dx * Math.sin(angle) + dy * Math.cos(angle);
   const halfW = object.width / 2 + padding, halfH = object.height / 2 + padding;
-  if (object.kind === "pillar" || object.shape === "oval" || object.shape === "spiral") {
+  if (object.kind === "pillar" || ["oval", "spiral", "planter"].includes(object.shape)) {
     return (x / halfW) ** 2 + (y / halfH) ** 2 <= 1;
   }
   if (object.shape === "east") {
     const bend = object.width * ((object.curve ?? .5) - .5);
     if (x > bend) return ((x - bend) / (halfW - bend)) ** 2 + (y / halfH) ** 2 <= 1;
+  }
+  if (object.shape === "curved-workstation" && Math.abs(y) <= halfH) {
+    const [left, right] = workstationFront(object);
+    const depth = Math.max(0, Math.min(1, y / object.height + .5));
+    return x >= -halfW + (left + object.width / 2) * depth &&
+      x <= halfW + (right - object.width / 2) * depth;
   }
   return Math.abs(x) <= halfW && Math.abs(y) <= halfH;
 }
@@ -247,6 +300,8 @@ function isLayoutPart(object) {
     [object.x, object.y, object.width, object.height, object.rotation].every(Number.isFinite) &&
     object.width > 0 && object.width <= boardSize && object.height > 0 && object.height <= boardSize &&
     (object.curve === undefined || (Number.isFinite(object.curve) && object.curve > 0 && object.curve < 1)) &&
+    (object.deskEnds === undefined || (Array.isArray(object.deskEnds) && object.deskEnds.length === 2 &&
+      object.deskEnds.every(join => Number.isFinite(join) && Math.abs(join) <= 1))) &&
     (object.label === undefined || typeof object.label === "string");
 }
 
