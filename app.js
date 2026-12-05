@@ -759,8 +759,9 @@ document.addEventListener("pointerdown", event => {
   if (ui.editorMore.open && !ui.editorMore.contains(event.target)) ui.editorMore.open = false;
 });
 
-function updateSearchInput(event) {
-  if (event.isComposing) return;
+function updateSearchInput() {
+  // A mobile keyboard can keep the last digits in composition until Search is pressed.
+  // Preview the current value without replacing the text or moving the caret.
   ui.search.removeAttribute("aria-invalid");
   showMessage(ui.searchMessage, "");
   const query = codeKey(ui.search.value);
