@@ -1,5 +1,5 @@
 class MapView {
-  constructor(stage, markerLayer, { plan, pick, selectRegion, zoomChange }) {
+  constructor(stage, markerLayer, { plan, pick, selectRegion, zoomChange, beginPartDrag, hoverPart }) {
     this.canvas = stage.querySelector("canvas");
     this.ctx = this.canvas.getContext("2d");
     this.areaLabel = stage.querySelector(".map-area-label");
@@ -9,6 +9,8 @@ class MapView {
     this.seatPoints = [];
     this.seatTargets = [];
     this.pick = pick;
+    this.beginPartDrag = beginPartDrag;
+    this.hoverPart = hoverPart;
     this.selectRegion = selectRegion;
     this.zoomChange = zoomChange;
     this.pointers = new Map();
@@ -57,11 +59,12 @@ class MapView {
     this.requestDraw();
   }
 
-  setFloorParts(parts, selection, preview, rotationPart) {
+  setFloorParts(parts, selection, preview, rotationPart, seam) {
     this.parts = parts;
     this.partSelection = selection;
     this.partPreview = preview;
     this.rotationPart = rotationPart;
+    this.seam = seam;
     if (!rotationPart) this.rotationHandle.hidden = true;
     this.requestDraw();
   }
@@ -100,6 +103,20 @@ class MapView {
 
   focus(point) {
     this.moveTo(point, Math.max(this.zoom, this.width < 540 ? 4.1 : 3.2));
+  }
+
+  showSearchSeat(point) {
+    const frame = this.plan.frame;
+    const zoom = Math.max(1.65, Math.min(4.1, 3.4 * boardSize / (this.fitScale * frame.height)));
+    const scale = this.fitScale * zoom;
+    const keepFloorVisible = (coordinate, start, size, visible) => {
+      const margin = Math.min(size / 2, visible / 2);
+      return Math.max(start + margin, Math.min(start + size - margin, coordinate));
+    };
+    this.moveTo({
+      x: keepFloorVisible(point.x, frame.x, frame.width, this.width / (scale * this.plan.horizontalScale)),
+      y: keepFloorVisible(point.y, frame.y, frame.height, this.height / scale)
+    }, zoom);
   }
 
   focusBounds(bounds) {
@@ -150,7 +167,7 @@ class MapView {
   bindControls() {
     this.canvas.addEventListener("wheel", event => {
       event.preventDefault();
-      if (this.regionDrag) return;
+      if (this.regionDrag || this.partDrag) return;
       const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
       this.zoomAt(Math.exp(-pixels * 0.0016), this.screenPoint(event));
     }, { passive: false });
@@ -169,6 +186,8 @@ class MapView {
       } else {
         this.moved = true;
         this.regionDrag = null;
+        this.partDrag?.cancel();
+        this.partDrag = null;
         this.requestDraw();
       }
       this.pointers.set(event.pointerId, point);
@@ -179,7 +198,11 @@ class MapView {
       const previous = this.pointers.get(event.pointerId);
       const next = this.screenPoint(event);
       if (!previous) {
-        if (event.pointerType === "mouse") this.canvas.classList.toggle("is-spot-hovered", Boolean(this.seatTargetAt(this.toFloor(next))));
+        if (event.pointerType === "mouse") {
+          const point = this.toFloor(next);
+          this.canvas.classList.toggle("is-spot-hovered", Boolean(this.seatTargetAt(point)));
+          this.canvas.classList.toggle("is-desk-grabbable", Boolean(this.hoverPart(point)));
+        }
         return;
       }
       this.pointers.set(event.pointerId, next);
@@ -196,20 +219,35 @@ class MapView {
         const before = Math.hypot(previous.x - second.x, previous.y - second.y);
         const after = Math.hypot(next.x - second.x, next.y - second.y);
         this.zoomAt(after / Math.max(1, before), oldMid, newMid);
+      } else if (this.partDrag) {
+        this.partDrag.move(this.toFloor(next));
       } else if (this.moved) {
         this.pan(next.x - previous.x, next.y - previous.y);
       } else if (Math.hypot(next.x - this.downPoint.x, next.y - this.downPoint.y) > 5) {
         this.moved = true;
-        this.pan(next.x - this.downPoint.x, next.y - this.downPoint.y);
+        this.partDrag = this.beginPartDrag(this.toFloor(this.downPoint));
+        if (this.partDrag) this.partDrag.move(this.toFloor(next));
+        else this.pan(next.x - this.downPoint.x, next.y - this.downPoint.y);
       }
       this.canvas.classList.toggle("is-panning", this.moved);
     });
-    this.canvas.addEventListener("pointerleave", () => this.canvas.classList.remove("is-spot-hovered"));
+    this.canvas.addEventListener("pointerleave", () => {
+      this.canvas.classList.remove("is-spot-hovered", "is-desk-grabbable");
+      if (!this.pointers.size) this.hoverPart(null);
+    });
 
     const finishPointer = event => {
       if (!this.pointers.delete(event.pointerId)) return;
       if (this.pointers.size > 0) return;
       this.canvas.classList.remove("is-panning");
+      if (this.partDrag) {
+        const drag = this.partDrag;
+        this.partDrag = null;
+        const end = this.screenPoint(event);
+        if (event.type === "pointerup" && end.x >= 0 && end.x <= this.width && end.y >= 0 && end.y <= this.height) drag.finish(this.toFloor(end));
+        else drag.cancel();
+        return;
+      }
       const region = this.regionDrag;
       if (region) {
         this.regionDrag = null;
@@ -228,6 +266,12 @@ class MapView {
     this.canvas.addEventListener("keydown", event => {
       const step = event.shiftKey ? 8 : 64;
       switch (event.key) {
+        case "Escape":
+          if (!this.partDrag) return;
+          this.partDrag.cancel();
+          this.partDrag = null;
+          this.moved = true;
+          break;
         case "ArrowUp": this.pan(0, step); break;
         case "ArrowDown": this.pan(0, -step); break;
         case "ArrowLeft": this.pan(step, 0); break;
@@ -392,6 +436,15 @@ class MapView {
         w: (tag.width + 4) / boardScaleX, h: (tag.height + 4) / this.boardScale });
     }
     this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview, labels, reserved);
+    if (this.seam) {
+      const [a, b] = this.seam.map(point => this.plan.fromBoard(point));
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = "#137865";
+      ctx.lineWidth = 3 / scale;
+      ctx.stroke();
+    }
     if (this.landmarkArea) this.plan.drawLandmarkArea(ctx, this.landmarkArea);
     this.drawSeatTargets();
     ctx.restore();

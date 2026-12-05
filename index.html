@@ -7,21 +7,22 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 찾기 v2</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=2.1">
-  <script defer src="workstations.js?v=joined-1"></script>
-  <script defer src="floor-objects.js?v=joined-1"></script>
+  <link rel="stylesheet" href="styles.css?v=desk-edit-1">
+  <script defer src="workstations.js?v=desk-edit-1"></script>
+  <script defer src="desk-placement.js?v=desk-edit-1"></script>
+  <script defer src="floor-objects.js?v=desk-edit-1"></script>
   <script defer src="floor-layouts.js?v=aligned-worktops"></script>
   <script defer src="floor-plan.js"></script>
   <script defer src="seat-spots.js"></script>
   <script defer src="assets/floor-chairs.js"></script>
   <script defer src="assets/floor-worktops.js"></script>
-  <script defer src="map-view.js?v=joined-1"></script>
-  <script defer src="desk-groups.js?v=workstations"></script>
-  <script defer src="layout-editor.js?v=joined-1"></script>
+  <script defer src="map-view.js?v=desk-edit-1"></script>
+  <script defer src="desk-groups.js?v=desk-edit-1"></script>
+  <script defer src="layout-editor.js?v=desk-edit-1"></script>
   <script defer src="seat-sync.js?v=2"></script>
   <script defer src="batch-entry.js"></script>
   <script defer src="photo-review.js"></script>
-  <script defer src="app.js?v=joined-1"></script>
+  <script defer src="app.js?v=desk-edit-1"></script>
 </head>
 <body data-mode="find">
   <header class="site-header">
@@ -146,7 +147,7 @@
             <select id="layout-kind" aria-label="추가할 도면 요소"></select>
             <button type="button" class="button button-outline map-action" id="layout-add">추가</button>
             <button type="button" class="button button-outline map-action" id="layout-region" aria-pressed="false">영역 선택</button>
-            <button type="button" class="button button-outline map-action" id="layout-individual" aria-pressed="false">개별 선택</button>
+            <button type="button" class="button button-outline map-action" id="layout-individual" aria-pressed="false">묶음 선택</button>
           </div>
           <div class="layout-row" id="layout-selection" hidden>
             <strong id="layout-selection-label" aria-live="polite"></strong>
@@ -173,9 +174,14 @@
           </form>
           <div class="layout-row" id="layout-step" hidden>
             <span id="layout-step-label"></span>
+            <div class="layout-rotation-controls" id="layout-place-rotation" role="group" aria-label="놓을 책상 회전" hidden>
+              <button type="button" class="button button-outline map-action" id="layout-turn-left" aria-label="놓을 책상 왼쪽으로 30도 회전">↶</button>
+              <button type="button" class="button button-outline map-action" id="layout-turn-right" aria-label="놓을 책상 오른쪽으로 30도 회전">↷</button>
+            </div>
             <button type="button" class="button button-primary map-action" id="layout-apply">이 위치에 추가</button>
             <button type="button" class="button button-outline map-action" id="layout-cancel">취소</button>
           </div>
+          <p class="layout-feedback" id="layout-feedback" role="status" hidden></p>
           <p class="field-message" id="layout-message" role="status" hidden></p>
         </div>
         <p class="spot-review" id="spot-review" role="status" hidden></p>

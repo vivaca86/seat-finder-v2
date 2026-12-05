@@ -21,12 +21,16 @@ const deskProfiles = {
   "worktop-end": [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]]
 };
 
-function profileFrame(part) {
-  const contour = deskProfiles[part.shape], shear = part.worktopShear ?? 0;
+function profileBounds(contour, shear) {
   const xs = contour.map(([x, y]) => x + shear * y), ys = contour.map(point => point[1]);
   const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
-  return { sx: part.width / (right - left), sy: part.height / (bottom - top), shear,
-    mx: (left + right) / 2, my: (top + bottom) / 2 };
+  return { width: right - left, height: bottom - top, mx: (left + right) / 2, my: (top + bottom) / 2 };
+}
+
+function profileFrame(part) {
+  const shear = part.worktopShear ?? 0;
+  const { width, height, mx, my } = profileBounds(deskProfiles[part.shape], shear);
+  return { sx: part.width / width, sy: part.height / height, shear, mx, my };
 }
 
 function useProfileFrame(ctx, frame, centered = false) {

@@ -39,6 +39,8 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const mapView = new MapView(ui.stage, byId("marker-layer"), {
   plan: floors.get(initialFloor).plan,
   pick: pickSeatLocation,
+  beginPartDrag: beginLayoutDeskDrag,
+  hoverPart: hoverLayoutDesk,
   selectRegion(start, end) {
     if (state.photoEdit) pickPhotoRegion(start, end);
     else pickLayoutArea(start, end);
@@ -386,9 +388,9 @@ function renderRegistered() {
 function renderPins() {
   const photoLayout = photoPreviewLayout();
   const layout = photoLayout ?? state;
-  const groupRotation = visibleDeskGroupRotation();
+  const placement = visibleLayoutPlacement();
   const floorSpots = allSeatSpots(layout);
-  const points = groupRotation ? floorSpots.map(spot => ({ ...spot, ...groupRotation.spots.get(spot.id) })) : floorSpots;
+  const points = placement ? floorSpots.map(spot => ({ ...spot, ...placement.spots.get(spot.id) })).concat(placement.newSpots) : floorSpots;
   const selected = layout.seats.find(seat => seat.id === state.selectedId);
   const searching = state.mode === "find";
   const editing = Boolean(state.layoutEdit);
@@ -397,7 +399,7 @@ function renderPins() {
   mapView.setLandmarkArea(area);
   const visibleSeats = searching ? (selected ? [selected] : []) : layout.seats;
   const pointSeats = visibleSeats.filter(seat => !seat.areaId)
-    .map(seat => groupRotation?.seats.has(seat.id) ? { ...seat, ...groupRotation.seats.get(seat.id) } : seat);
+    .map(seat => placement?.seats.has(seat.id) ? { ...seat, ...placement.seats.get(seat.id) } : seat);
   const pointDraft = state.draft?.areaId ? null : state.draft;
   let targets = [];
   const removing = state.spotEdit?.mode === "remove";
@@ -412,7 +414,7 @@ function renderPins() {
   mapView.setSeatLayout(points, targets, !editing, labels);
   mapView.setPhotoReference(state.photoEdit && !photoLayout ? state.photoEdit : null);
   if (photoLayout) mapView.setFloorParts(activeFloorParts(photoLayout), []);
-  else renderLayoutDrawing(groupRotation);
+  else renderLayoutDrawing(placement);
   const preview = state.spotEdit?.point;
   const label = removing ? "삭제 위치" : "추가 위치";
   const markerDraft = preview ? { ...preview, removal: removing, label: `${preview.zone} ${label}` } : pointDraft;
@@ -490,7 +492,10 @@ function locateSeat(seat, fillInput = true) {
   ui.search.removeAttribute("aria-invalid");
   renderFind();
   renderPins();
-  if (shouldFit) mapView.fit();
+  if (shouldFit) {
+    if (smallScreen.matches || seat.areaId) mapView.fit();
+    else mapView.showSearchSeat(seat);
+  }
 }
 
 function focusRegister(pointerType) {

@@ -77,6 +77,24 @@ function removeDeskGroups(layout, selection) {
   return { selected: [] };
 }
 
+function joinWorkstationGroup(layout, deskId, mateId) {
+  const parts = activeFloorParts(layout);
+  const desk = parts.find(part => part.id === deskId);
+  const mate = mateId && parts.find(part => part.id === mateId);
+  const group = mate && layout.groups.find(group => group.parts.includes(mate.id));
+  for (const previous of layout.groups) {
+    if (previous === group) continue;
+    previous.parts = previous.parts.filter(id => id !== desk.id);
+    previous.spots = previous.spots.filter(id => id !== desk.spotId);
+  }
+  if (!mate) return;
+  const joined = group ?? { id: `manual-bank-${crypto.randomUUID()}`, parts: [], spots: [] };
+  joined.parts = [...new Set([...joined.parts, mate.id, desk.id])];
+  const active = new Set(allSeatSpots(layout).map(s => s.id));
+  joined.spots = [...new Set([...joined.spots, mate.spotId, desk.spotId].filter(id => active.has(id)))];
+  if (!group) layout.groups.push(joined);
+}
+
 function deskGroupCenter(selection, rotation = 0) {
   const xs = selection.map(({ object }) => object.x), ys = selection.map(({ object }) => object.y);
   const left = Math.min(...xs), right = Math.max(...xs);
@@ -100,13 +118,18 @@ function visibleDeskGroupRotation() {
   const selection = selectedLayoutItems();
   if (selectedDeskGroup(selection)?.id !== draft.groupId) return null;
   const anchor = deskGroupCenter(selection, draft.rotation);
-  const items = rotateDeskGroup(selection, anchor);
-  const spots = new Map(), seats = new Map();
+  const items = rotateDeskGroup(withWorkstationSeats(state, selection), anchor);
+  return previewLayoutItems(items, anchor);
+}
+
+function previewLayoutItems(items, anchor = null) {
+  const spots = new Map(), seats = new Map(), newSpots = [];
   for (const item of items) {
+    if (item.newSpotId) newSpots.push({ id: item.newSpotId, ...mapView.plan.fromBoard(item.object) });
     if (!item.seats) continue;
     const position = mapView.plan.fromBoard(item.object);
     if (item.seats.spot) spots.set(item.seats.spot.id, position);
     for (const seat of item.seats.seats) seats.set(seat.id, position);
   }
-  return { items, anchor, spots, seats };
+  return { items, anchor, spots, seats, newSpots };
 }

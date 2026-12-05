@@ -264,7 +264,10 @@ function partContains(object, point, padding = 0) {
   const x = dx * Math.cos(angle) - dy * Math.sin(angle);
   const y = dx * Math.sin(angle) + dy * Math.cos(angle);
   const halfW = object.width / 2 + padding, halfH = object.height / 2 + padding;
-  if (Object.hasOwn(deskProfiles, object.shape)) return worktopContains(object, x, y, padding);
+  if (Object.hasOwn(deskProfiles, object.shape)) {
+    if (Math.abs(x) > object.width / 2 + Math.max(0, padding) || Math.abs(y) > object.height / 2 + Math.max(0, padding)) return false;
+    return worktopContains(object, x, y, padding);
+  }
   if (object.kind === "pillar" || ["oval", "spiral", "planter"].includes(object.shape)) {
     return (x / halfW) ** 2 + (y / halfH) ** 2 <= 1;
   }
