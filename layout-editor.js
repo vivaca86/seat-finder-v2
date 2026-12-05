@@ -153,9 +153,10 @@ function layoutPainting(placement) {
   if (placement) {
     const objects = placement.items.filter(item => item.object.kind !== "seat");
     const changes = new Map(objects.filter(item => item.ref).map(item => [item.ref.id, item.object]));
+    const linked = new Set(objects.map(item => item.object.spotId).filter(Boolean));
     return {
       parts: parts.map(part => changes.get(part.id) ?? part).concat(objects.filter(item => !item.ref).map(item => item.object)),
-      selection: placement.items.map(item => item.object),
+      selection: placement.items.filter(item => !linked.has(item.newSpotId ?? item.seats?.spot?.id)).map(item => item.object),
       rotationPart: !state.busy && seatSync.canEdit ? placement.anchor : null,
       seam: placement.seam
     };

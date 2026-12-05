@@ -293,14 +293,32 @@ function layoutPartAt(objects, point, padding) {
   return hit;
 }
 
-function outlinePart(ctx, { x, y, width, height, rotation }, draft) {
+function outlinePart(ctx, part, draft) {
+  const { x, y, width, height, rotation } = part;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rotation * Math.PI / 180);
   ctx.strokeStyle = planInk.edit;
   ctx.lineWidth = 1.6;
   ctx.setLineDash(draft ? [3, 2] : []);
-  ctx.strokeRect(-width / 2 - 2.5, -height / 2 - 2.5, width + 5, height + 5);
+  if (Object.hasOwn(deskProfiles, part.shape)) {
+    ctx.save();
+    useProfileFrame(ctx, profileFrame(part));
+    outlineWorktop(ctx, part.shape);
+    ctx.restore();
+    ctx.lineJoin = "round";
+    ctx.lineWidth = .75;
+    ctx.fillStyle = "#1575641c";
+    ctx.fill();
+    ctx.stroke();
+  } else if (part.kind === "seat") {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, width / 2 + 1, height / 2 + 1, 0, 0, 2 * Math.PI);
+    ctx.lineWidth = .8;
+    ctx.stroke();
+  } else {
+    ctx.strokeRect(-width / 2 - 2.5, -height / 2 - 2.5, width + 5, height + 5);
+  }
   ctx.restore();
 }
 
