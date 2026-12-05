@@ -233,6 +233,8 @@ input[aria-invalid="true"] { border-color: #ad5146; }
 .layout-dimensions { display: flex; gap: 7px; }
 .layout-rotation-controls { display: flex; gap: 4px; }
 .layout-rotation-controls .button { min-width: 37px; padding-inline: 7px; font-size: 1.1625rem; }
+.layout-rotation-controls .layout-flip { font-size: .875rem; white-space: nowrap; }
+.layout-flip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .layout-feedback { margin-top: 6px; font-size: .8125rem; color: #246452; }
 .layout-feedback.is-error { color: #943d30; }
 body.is-layout-editing .workspace { display: block; }

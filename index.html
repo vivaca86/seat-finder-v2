@@ -7,9 +7,9 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 찾기 v2</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=desk-edit-2">
+  <link rel="stylesheet" href="styles.css?v=desk-mirror-1">
   <script defer src="workstations.js?v=desk-edit-2"></script>
-  <script defer src="desk-placement.js?v=desk-edit-2"></script>
+  <script defer src="desk-placement.js?v=desk-mirror-1"></script>
   <script defer src="floor-objects.js?v=desk-edit-2"></script>
   <script defer src="floor-layouts.js?v=aligned-worktops"></script>
   <script defer src="floor-plan.js"></script>
@@ -17,8 +17,8 @@
   <script defer src="assets/floor-chairs.js"></script>
   <script defer src="assets/floor-worktops.js"></script>
   <script defer src="map-view.js?v=desk-edit-2"></script>
-  <script defer src="desk-groups.js?v=desk-edit-2"></script>
-  <script defer src="layout-editor.js?v=desk-edit-2"></script>
+  <script defer src="desk-groups.js?v=desk-mirror-1"></script>
+  <script defer src="layout-editor.js?v=desk-mirror-1"></script>
   <script defer src="seat-sync.js?v=2"></script>
   <script defer src="batch-entry.js"></script>
   <script defer src="photo-review.js"></script>
@@ -163,9 +163,10 @@
               <label>가로<input id="layout-width" type="number" inputmode="decimal" min="2" max="620" step="0.1" required></label>
               <label>세로<input id="layout-height" type="number" inputmode="decimal" min="2" max="620" step="0.1" required></label>
             </div>
-            <div class="layout-rotation-controls" role="group" aria-label="회전">
+            <div class="layout-rotation-controls" role="group" aria-label="방향 조정">
               <button type="button" class="button button-outline map-action" id="layout-rotate-left" aria-label="왼쪽으로 회전" title="왼쪽으로 회전"><span aria-hidden="true">↶</span></button>
               <button type="button" class="button button-outline map-action" id="layout-rotate-right" aria-label="오른쪽으로 회전" title="오른쪽으로 회전"><span aria-hidden="true">↷</span></button>
+              <button type="button" class="button button-outline map-action layout-flip" id="layout-flip" aria-pressed="false" hidden>좌우 반전</button>
             </div>
             <label id="layout-shape-field" hidden>형태<select id="layout-shape"></select></label>
             <label id="layout-label-field" hidden>이름<input id="layout-label" type="text" maxlength="30"></label>
@@ -174,9 +175,10 @@
           </form>
           <div class="layout-row" id="layout-step" hidden>
             <span id="layout-step-label"></span>
-            <div class="layout-rotation-controls" id="layout-place-rotation" role="group" aria-label="놓을 책상 회전" hidden>
+            <div class="layout-rotation-controls" id="layout-place-rotation" role="group" aria-label="놓을 책상 방향" hidden>
               <button type="button" class="button button-outline map-action" id="layout-turn-left" aria-label="놓을 책상 왼쪽으로 30도 회전">↶</button>
               <button type="button" class="button button-outline map-action" id="layout-turn-right" aria-label="놓을 책상 오른쪽으로 30도 회전">↷</button>
+              <button type="button" class="button button-outline map-action layout-flip" id="layout-place-flip" aria-pressed="false">좌우 반전</button>
             </div>
             <button type="button" class="button button-primary map-action" id="layout-apply">이 위치에 추가</button>
             <button type="button" class="button button-outline map-action" id="layout-cancel">취소</button>

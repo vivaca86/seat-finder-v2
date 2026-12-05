@@ -102,13 +102,19 @@ function deskGroupCenter(selection, rotation = 0) {
   return { x: (left + right) / 2, y: (top + bottom) / 2, width: right - left + 12, height: bottom - top + 12, rotation };
 }
 
-function rotateDeskGroup(selection, center) {
+function canMirrorDeskGroup(selection) {
+  return selection.every(({ object }) => object.kind === "seat" || Object.hasOwn(deskProfiles, object.shape));
+}
+
+function rotateDeskGroup(selection, center, flipped = false) {
   const angle = center.rotation * Math.PI / 180;
   const cos = Math.cos(angle), sin = Math.sin(angle);
   return selection.map(item => {
-    const x = item.object.x - center.x, y = item.object.y - center.y;
-    return { ...item, object: { ...item.object, x: center.x + x * cos - y * sin, y: center.y + x * sin + y * cos,
-      rotation: ((item.object.rotation + center.rotation) % 360 + 540) % 360 - 180 } };
+    const object = flipped ? mirrorWorktop(item.object) : item.object;
+    const x = (object.x - center.x) * (flipped ? -1 : 1), y = object.y - center.y;
+    const rotation = center.rotation + (flipped ? -object.rotation : object.rotation);
+    return { ...item, object: { ...object, x: center.x + x * cos - y * sin, y: center.y + x * sin + y * cos,
+      rotation: signedDegrees(rotation) } };
   });
 }
 
@@ -118,8 +124,8 @@ function visibleDeskGroupRotation() {
   const selection = selectedLayoutItems();
   if (selectedDeskGroup(selection)?.id !== draft.groupId) return null;
   const anchor = deskGroupCenter(selection, draft.rotation);
-  const items = rotateDeskGroup(withWorkstationSeats(state, selection), anchor);
-  return previewLayoutItems(items, anchor);
+  const items = rotateDeskGroup(withWorkstationSeats(state, selection), anchor, draft.flipped);
+  return { ...previewLayoutItems(items, anchor), error: layoutPlacementError(items, state) };
 }
 
 function previewLayoutItems(items, anchor = null) {

@@ -3,7 +3,7 @@ const layoutUI = Object.fromEntries([
   "edit-size", "remove", "step", "step-label", "apply", "cancel", "properties", "width", "height",
   "rotate-left", "rotate-right", "rotate-handle", "shape", "shape-field", "label", "label-field",
   "save-size", "cancel-size", "message", "individual", "group", "ungroup", "dimensions",
-  "place-rotation", "turn-left", "turn-right", "feedback"
+  "place-rotation", "turn-left", "turn-right", "place-flip", "flip", "feedback"
 ].map(key => [key, document.getElementById(`layout-${key}`)]));
 
 function activeFloorParts(layout = state) {
@@ -99,6 +99,11 @@ function layoutPropertyChanges(draft) {
     if (input.validity.valid && input.value !== displayLayoutDimension(original[key])) changes[key] = input.valueAsNumber;
   }
   if (rotation !== original.rotation) changes.rotation = rotation;
+  if (draft.flipped && layoutUI.shape.value === "joined-workstation") {
+    const mirrored = mirrorWorktop(original);
+    changes.worktopShear = mirrored.worktopShear ?? 0;
+    if (mirrored.monitorPose) changes.monitorPose = mirrored.monitorPose;
+  }
   if (!layoutUI["shape-field"].hidden && layoutUI.shape.value !== (original.shape ?? "")) {
     changes.shape = layoutUI.shape.value;
   }
@@ -121,8 +126,8 @@ function propertyPlacement(layout, selection, changes, edit) {
   if (part.shape !== "joined-workstation") return { items };
   const scene = deskPlacementScene(layout, items);
   const validate = candidate => layoutPlacementError(candidate, layout, scene);
-  const placed = changes.rotation === undefined ? { items } : snapWorkstation(items, {
-    snapDistance: edit.snapDistance, turnTolerance: 1
+  const placed = changes.rotation === undefined && changes.worktopShear === undefined ? { items } : snapWorkstation(items, {
+    snapDistance: edit.snapDistance, turnTolerance: 2.501, allowMirror: edit.properties?.flipped === undefined
   }, scene, validate);
   return { ...placed, error: placed.seam ? "" : validate(placed.items) };
 }
@@ -170,11 +175,17 @@ function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
   const edit = state.layoutEdit;
   if (!edit || edit.dragging) return;
   const placing = edit.action === "move" || edit.action === "add";
+  if (edit.properties && !edit.properties.groupId) {
+    layoutUI.flip.hidden = edit.properties.original.shape !== "joined-workstation" || layoutUI.shape.value !== "joined-workstation";
+  }
+  layoutUI["place-flip"].setAttribute("aria-pressed", String(placement?.mirrored ?? Boolean(edit.flipped)));
+  layoutUI.flip.setAttribute("aria-pressed", String(Boolean(edit.properties?.flipped || placement?.mirrored)));
   if (placing) layoutUI.apply.disabled = state.busy || !edit.point || !placement || Boolean(placement.error);
   if (edit.properties) layoutUI["save-size"].disabled = state.busy || Boolean(placement?.error);
   const desk = placing && (edit.adding === "desk" && edit.action === "add" || placement?.items.some(i => i.object.shape === "joined-workstation"));
   const dragHint = !edit.action && !edit.properties && edit.selected.some(ref => ref.kind === "desk");
-  const message = placement?.error || (seam ? "모서리 맞춤" : desk ? "기존 책상 가장자리 가까이 놓으면 자동으로 붙습니다." :
+  const snappedMessage = placement?.mirrored || edit.properties?.flipped ? "좌우 반전 · 모서리 맞춤" : "모서리 맞춤";
+  const message = placement?.error || (seam ? snappedMessage : desk ? "기존 책상 가장자리 가까이 놓으면 자동으로 붙습니다." :
     dragHint ? "책상을 잡아 끌면 의자도 함께 이동합니다." : "");
   layoutUI.feedback.textContent = message;
   layoutUI.feedback.hidden = !message;
@@ -213,6 +224,7 @@ function renderLayoutEditor() {
     !eligible.some(({ object }) => canGroupFurniture(object));
   layoutUI.ungroup.hidden = properties || !touchesGroup;
   layoutUI.dimensions.hidden = Boolean(edit.properties?.groupId);
+  if (group) layoutUI.flip.hidden = !canMirrorDeskGroup(selection);
   layoutUI.clear.hidden = properties || !selection.length;
   layoutUI["edit-size"].setAttribute("aria-expanded", String(properties));
   layoutUI.properties.hidden = !properties;
@@ -231,7 +243,7 @@ function renderLayoutEditor() {
   layoutUI.move.disabled = state.busy || !selection.length;
   layoutUI.remove.disabled = state.busy || !selection.length;
   for (const key of ["kind", "add", "region", "individual", "group", "ungroup", "edit-size", "clear", "cancel", "rotate-left", "rotate-right",
-    "shape", "label", "save-size", "cancel-size", "turn-left", "turn-right"]) {
+    "shape", "label", "save-size", "cancel-size", "turn-left", "turn-right", "flip", "place-flip"]) {
     layoutUI[key].disabled = state.busy;
   }
   layoutUI.width.disabled = state.busy || layoutUI.dimensions.hidden;
@@ -382,7 +394,7 @@ function startLayoutAction(action) {
   const edit = state.layoutEdit;
   const selected = selectedLayoutItems();
   if (action !== "add" && !selected.length) return;
-  Object.assign(edit, { action, point: null, hoverPoint: null, heading: undefined, grabOrigin: null, grabbedId: null,
+  Object.assign(edit, { action, point: null, hoverPoint: null, heading: undefined, flipped: undefined, grabOrigin: null, grabbedId: null,
     snapDistance: layoutSnapDistance(), baseRevision: seatSync.records.get(state.floor)?.revision ?? 0,
     adding: layoutUI.kind.value, newSpotId: action === "add" ? `manual-${crypto.randomUUID()}` : null, properties: false });
   if (action === "add") edit.selected = [];
@@ -556,7 +568,7 @@ function updateLayoutObjects(layout, edit, action, properties) {
     if (selectedDeskGroup(selected, layout.groups)?.id !== properties.groupId) {
       return { error: "책상 묶음의 구성이 바뀌었습니다. 다시 선택해 주세요." };
     }
-    const placement = rotateDeskGroup(withWorkstationSeats(layout, selected), deskGroupCenter(selected, properties.rotation));
+    const placement = rotateDeskGroup(withWorkstationSeats(layout, selected), deskGroupCenter(selected, properties.rotation), properties.flipped);
     const error = layoutPlacementError(placement, layout);
     if (error) return { error };
     storeLayoutPlacement(layout, placement);
@@ -580,7 +592,9 @@ function updateLayoutObjects(layout, edit, action, properties) {
     const { items, error, mateId } = propertyPlacement(layout, selected, properties, edit);
     if (error) return { error };
     storeLayoutPlacement(layout, items);
-    if (properties.rotation !== undefined && items[0].object.shape === "joined-workstation") joinWorkstationGroup(layout, selected[0].ref.id, mateId);
+    if ((properties.rotation !== undefined || properties.worktopShear !== undefined) && items[0].object.shape === "joined-workstation") {
+      joinWorkstationGroup(layout, selected[0].ref.id, mateId);
+    }
     return { selected: edit.selected };
   }
   const [{ ref }] = selected;
@@ -643,6 +657,18 @@ function bindLayoutEditor() {
     if (opening) ui.canvas.focus({ preventScroll: true });
   });
   layoutUI.add.addEventListener("click", () => startLayoutAction("add"));
+  layoutUI["place-flip"].addEventListener("click", () => {
+    const edit = state.layoutEdit;
+    if (state.busy || edit?.action !== "add" || edit.adding !== "desk") return;
+    edit.flipped = !(visibleLayoutPlacement()?.mirrored ?? edit.flipped);
+    renderPins();
+  });
+  layoutUI.flip.addEventListener("click", () => {
+    const draft = state.layoutEdit?.properties;
+    if (state.busy || !draft || layoutUI.flip.hidden) return;
+    draft.flipped = !(draft.flipped || visibleLayoutPlacement()?.mirrored);
+    renderPins();
+  });
   for (const [key, degrees] of [["turn-left", -30], ["turn-right", 30]]) {
     layoutUI[key].addEventListener("click", () => {
       const edit = state.layoutEdit;
@@ -685,8 +711,8 @@ function bindLayoutEditor() {
     const draft = state.layoutEdit?.properties;
     if (!draft) return;
     if (draft.groupId) {
-      if (!draft.rotation) return cancelLayoutAction();
-      saveLayoutChange("rotate-group", { groupId: draft.groupId, rotation: draft.rotation });
+      if (!draft.rotation && !draft.flipped) return cancelLayoutAction();
+      saveLayoutChange("rotate-group", { groupId: draft.groupId, rotation: draft.rotation, flipped: draft.flipped });
       return;
     }
     const properties = layoutPropertyChanges(draft);
@@ -701,6 +727,7 @@ function bindLayoutEditor() {
 function bindLayoutTouchButtons() {
   const toolbar = layoutUI.toolbar;
   let tap, activated;
+  document.addEventListener("pointerdown", () => { activated = null; }, true);
   toolbar.addEventListener("pointerdown", event => {
     const button = event.target.closest("button");
     tap = event.pointerType === "touch" && event.isPrimary && button && !button.disabled ?
@@ -714,12 +741,14 @@ function bindLayoutTouchButtons() {
         Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10 ||
         !start.button.contains(document.elementFromPoint(event.clientX, event.clientY))) return;
     // Some browsers omit the click on the first tap after a canvas drag.
-    activated = { button: start.button, time: performance.now() };
+    activated = { x: event.clientX, y: event.clientY, time: performance.now() };
     start.button.click();
   });
-  toolbar.addEventListener("click", event => {
-    if (!event.isTrusted || !event.detail || !activated || event.pointerType === "mouse" ||
-        event.target.closest("button") !== activated.button || performance.now() - activated.time > 550) return;
+  // The toolbar can reflow after the action, retargeting the native click to
+  // another control under the same finger. Consume that tap only once.
+  document.addEventListener("click", event => {
+    if (!event.isTrusted || !event.detail || !activated || performance.now() - activated.time > 550 ||
+        Math.hypot(event.clientX - activated.x, event.clientY - activated.y) > 10) return;
     activated = null;
     event.preventDefault();
     event.stopImmediatePropagation();
