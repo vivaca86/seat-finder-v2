@@ -408,7 +408,8 @@ function renderPins() {
       targets = points.filter(spot => !occupied.has(spot.id));
     }
   }
-  mapView.setSeatLayout(points, targets, !editing);
+  const labels = searching ? layout.seats.filter(seat => !seat.areaId && seat.id !== selected?.id) : [];
+  mapView.setSeatLayout(points, targets, !editing, labels);
   mapView.setPhotoReference(state.photoEdit && !photoLayout ? state.photoEdit : null);
   if (photoLayout) mapView.setFloorParts(activeFloorParts(photoLayout), []);
   else renderLayoutDrawing(groupRotation);

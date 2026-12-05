@@ -290,7 +290,8 @@ function openLayoutProperties() {
     input.min = String(Math.min(2, input.valueAsNumber));
   }
   const shapeOptions = {
-    desk: [["", "기본형"], ["curved-workstation", "곡면 상판"]],
+    desk: [["", "기본형"], ["curved-workstation", "곡면 상판"], ["joined-workstation", "연결형 곡면 책상"]],
+    cabinet: [["", "기본형"], ["worktop-end", "끝 수납장"], ["rounded-worktop-return", "곡면 수납 상판"]],
     room: [["", "사각형"], ["oval", "타원"], ["south", "아래쪽 곡선"]],
     opening: [["", "사각형"], ["oval", "타원"], ["east", "오른쪽 곡선"], ["south", "아래쪽 곡선"]],
     table: [["", "사각형"], ["oval", "타원"], ["east", "오른쪽 곡선"], ["south", "아래쪽 곡선"], ["planter", "원형 플랜터"]],

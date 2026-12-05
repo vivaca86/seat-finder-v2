@@ -151,6 +151,11 @@ function paintFloorPart(ctx, object) {
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
 
+  if (Object.hasOwn(deskProfiles, shape)) {
+    paintJoinedWorktop(ctx, object);
+    ctx.restore();
+    return;
+  }
   switch (kind) {
     case "wall":
       partPath(ctx, object, Math.min(1, h / 2));
@@ -253,12 +258,13 @@ function paintFloorPart(ctx, object) {
   ctx.restore();
 }
 
-function partContains(object, point, padding) {
+function partContains(object, point, padding = 0) {
   const angle = -object.rotation * Math.PI / 180;
   const dx = point.x - object.x, dy = point.y - object.y;
   const x = dx * Math.cos(angle) - dy * Math.sin(angle);
   const y = dx * Math.sin(angle) + dy * Math.cos(angle);
   const halfW = object.width / 2 + padding, halfH = object.height / 2 + padding;
+  if (Object.hasOwn(deskProfiles, object.shape)) return worktopContains(object, x, y, padding);
   if (object.kind === "pillar" || ["oval", "spiral", "planter"].includes(object.shape)) {
     return (x / halfW) ** 2 + (y / halfH) ** 2 <= 1;
   }
@@ -299,6 +305,10 @@ function isLayoutPart(object) {
   return object && typeof object.id === "string" && Object.hasOwn(floorKinds, object.kind) && object.kind !== "seat" &&
     [object.x, object.y, object.width, object.height, object.rotation].every(Number.isFinite) &&
     object.width > 0 && object.width <= boardSize && object.height > 0 && object.height <= boardSize &&
+    (object.worktopShear === undefined || (Number.isFinite(object.worktopShear) && Math.abs(object.worktopShear) <= 1)) &&
+    (object.monitorPose === undefined || (Array.isArray(object.monitorPose) && object.monitorPose.length === 3 &&
+      object.monitorPose.every(Number.isFinite))) &&
+    (object.spotId === undefined || typeof object.spotId === "string") &&
     (object.curve === undefined || (Number.isFinite(object.curve) && object.curve > 0 && object.curve < 1)) &&
     (object.deskEnds === undefined || (Array.isArray(object.deskEnds) && object.deskEnds.length === 2 &&
       object.deskEnds.every(join => Number.isFinite(join) && Math.abs(join) <= 1))) &&
@@ -326,7 +336,7 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
     return floorPart("seat", x, y, ...floorKinds.seat.size);
   }
 
-  function draw(ctx, seatPoints, parts = objects, selection = [], preview = []) {
+  function draw(ctx, seatPoints, parts = objects, selection = [], preview = [], seatLabels = [], reserved = []) {
     ctx.save();
     ctx.translate(frame.x, frame.y);
     ctx.scale(unitX, unitY);
@@ -339,8 +349,17 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
     ctx.rect(0, 0, boardSize, boardSize);
     ctx.clip();
     const ordered = [...parts].sort((a, b) => floorKinds[a.kind].layer - floorKinds[b.kind].layer);
-    for (const object of ordered) paintFloorPart(ctx, object);
-    for (const spot of seatPoints) paintFloorPart(ctx, seatPart(spot));
+    const desks = new Map();
+    for (const object of ordered) {
+      paintFloorPart(ctx, object);
+      if (object.shape === "joined-workstation" && object.spotId) desks.set(object.spotId, object);
+    }
+    for (const spot of seatPoints) {
+      const seat = seatPart(spot), desk = desks.get(spot.id);
+      if (desk) paintWorkstationChair(ctx, seat, desk);
+      else paintFloorPart(ctx, seat);
+    }
+    if (seatLabels.length) paintWorkstationNumbers(ctx, seatLabels, desks, toBoard, reserved);
     for (const object of selection) outlinePart(ctx, object, false);
     if (preview.length) {
       ctx.save();

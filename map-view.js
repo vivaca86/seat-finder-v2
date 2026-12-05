@@ -48,8 +48,9 @@ class MapView {
     this.fit();
   }
 
-  setSeatLayout(points, targets, showTargets = true) {
+  setSeatLayout(points, targets, showTargets = true, labels = []) {
     this.seatPoints = points;
+    this.seatLabels = labels;
     this.seatTargets = targets;
     this.showSeatTargets = showTargets;
     if (!targets.length) this.canvas.classList.remove("is-spot-hovered");
@@ -378,7 +379,19 @@ class MapView {
     ctx.save();
     ctx.setTransform(scaleX * ratio, 0, 0, scale * ratio,
       (width / 2 - this.center.x * scaleX) * ratio, (height / 2 - this.center.y * scale) * ratio);
-    this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview);
+    const labels = this.boardScale >= 1.7 ? this.seatLabels ?? [] : [];
+    const reserved = [];
+    for (const { node, point, label } of this.markers.values()) {
+      this.position(node, point);
+      if (!labels.length || node.hidden || label.hidden) continue;
+      const p = this.plan.toBoard(point), dot = node.getBoundingClientRect(), tag = label.getBoundingClientRect();
+      const boardScaleX = scaleX * this.plan.frame.width / boardSize;
+      reserved.push({ ...p, w: dot.width / boardScaleX, h: dot.height / this.boardScale });
+      reserved.push({ x: p.x + (tag.left + tag.width / 2 - dot.left - dot.width / 2) / boardScaleX,
+        y: p.y + (tag.top + tag.height / 2 - dot.top - dot.height / 2) / this.boardScale,
+        w: (tag.width + 4) / boardScaleX, h: (tag.height + 4) / this.boardScale });
+    }
+    this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview, labels, reserved);
     if (this.landmarkArea) this.plan.drawLandmarkArea(ctx, this.landmarkArea);
     this.drawSeatTargets();
     ctx.restore();
@@ -395,6 +408,5 @@ class MapView {
       const { x, y, width } = this.landmarkArea.bounds;
       this.position(this.areaLabel, { x: x + width / 2, y });
     }
-    for (const { node, point } of this.markers.values()) this.position(node, point);
   }
 }
