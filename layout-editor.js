@@ -1,11 +1,11 @@
 const layoutUI = Object.fromEntries([
-  "toggle", "toolbar", "add-tools", "kind", "add", "region", "selection", "selection-label", "move", "clear",
+  "toggle", "toolbar", "add-tools", "kind", "region", "selection", "selection-label", "move", "clear",
   "edit-size", "remove", "step", "step-label", "apply", "cancel", "properties", "width", "height",
   "rotate-left", "rotate-right", "rotate-handle", "shape", "shape-field", "label", "label-field",
   "save-size", "cancel-size", "message", "individual", "group", "detach", "ungroup", "dimensions",
   "place-rotation", "property-rotation", "turn-left", "turn-right", "place-flip", "flip", "feedback",
   "edge-tools", "snap-edge", "snap-next", "rear-tools", "rear-next", "rear-repeat", "rear-shape",
-  "quick-add", "quick-desk", "quick-rear", "quick-group"
+  "quick-add", "quick-desk", "quick-group"
 ].map(key => [key, document.getElementById(`layout-${key}`)]));
 
 const worktopModes = {
@@ -555,6 +555,11 @@ function renderLayoutEditor() {
   layoutUI.toolbar.hidden = !edit;
   const more = byId("app-layout-more");
   more.hidden = !edit || Boolean(action || properties);
+  const other = layoutUI.kind.closest(".editor-other-objects");
+  if (other) {
+    other.hidden = more.hidden;
+    if (other.hidden) other.open = false;
+  }
   if (!edit) {
     delete more.dataset.selection;
     document.body.classList.remove("is-picking-edge");
@@ -570,7 +575,7 @@ function renderLayoutEditor() {
     ui.editorMore.open = false;
   }
   layoutUI["quick-add"].hidden = Boolean(action || properties || region);
-  layoutUI["quick-desk"].disabled = layoutUI["quick-rear"].disabled = state.busy;
+  for (const button of layoutUI["quick-add"].querySelectorAll("button")) button.disabled = state.busy;
   byId("app-selection-options").hidden = !selection.length || Boolean(action || properties);
   layoutUI["add-tools"].hidden = Boolean(action || properties);
   layoutUI.region.setAttribute("aria-pressed", String(region));
@@ -621,7 +626,7 @@ function renderLayoutEditor() {
   layoutUI.move.disabled = state.busy || properties || !selection.length;
   layoutUI.remove.disabled = state.busy || !selection.length;
   if (layoutUI.detach) layoutUI.detach.disabled = state.busy;
-  for (const key of ["kind", "add", "region", "individual", "group", "ungroup", "edit-size", "clear", "cancel", "rotate-left", "rotate-right",
+  for (const key of ["kind", "region", "individual", "group", "ungroup", "edit-size", "clear", "cancel", "rotate-left", "rotate-right",
     "shape", "label", "cancel-size", "turn-left", "turn-right", "flip", "place-flip", "snap-edge", "snap-next"]) {
     layoutUI[key].disabled = state.busy;
   }
@@ -911,12 +916,13 @@ function beginLayoutDeskDrag(start, pointerType) {
   };
 }
 
-function startLayoutAction(action, kind = layoutUI.kind.value) {
+function startLayoutAction(action, kind) {
   const edit = state.layoutEdit;
   if (state.busy || !edit || edit.properties || edit.action) return;
   const selected = selectedLayoutItems();
   if (action !== "add" && !selected.length) return;
   const rearShape = action === "add" && Object.hasOwn(worktopModes, kind) ? kind : null;
+  if (action === "add" && !rearShape && !Object.hasOwn(floorKinds, kind)) return;
   const adding = rearShape ? "cabinet" : kind;
   Object.assign(edit, { action, point: null, hoverPoint: null, heading: undefined, flipped: undefined, edgeFit: null, grabOrigin: null, grabbedId: null,
     snapDistance: layoutSnapDistance(), baseRevision: seatSync.records.get(state.floor)?.revision ?? 0,
@@ -928,6 +934,7 @@ function startLayoutAction(action, kind = layoutUI.kind.value) {
   const seatCodes = seats.slice(0, 3).map(seat => seat.code).join(", ");
   const summary = seats.length > 3 ? `${seatCodes} 외 ${seats.length - 3}개` : seatCodes;
   presentLayoutChange([summary && `함께 삭제될 번호 ${summary}`, deskUnlinkNotice(edit.review?.deskIds)].filter(Boolean).join(" · "));
+  if (rearShape && selected.length === 1) previewWorktopOnDesk(edit, selected[0].object);
   (action === "remove" ? layoutUI.apply : ui.canvas).focus({ preventScroll: true });
 }
 
@@ -1297,23 +1304,22 @@ function requestGroupChange(action) {
 }
 
 function bindLayoutEditor() {
-  const worktopOptions = () => Object.entries(worktopModes).map(([mode, { label }]) => new Option(label, mode));
-  layoutUI["rear-shape"].replaceChildren(...worktopOptions());
-  const options = Object.entries(floorKinds).flatMap(([kind, { label }]) => kind === "desk" ?
-    [new Option("곡면 책상", kind), ...worktopOptions()] :
-    [new Option(label, kind)]);
-  layoutUI.kind.replaceChildren(...options);
-  layoutUI.kind.value = "desk";
+  layoutUI["rear-shape"].replaceChildren(...Object.entries(worktopModes).map(([mode, { label }]) => new Option(label, mode)));
+  const placeholder = new Option("기타 요소 추가…", "", true, true);
+  placeholder.disabled = true;
+  const options = Object.entries(floorKinds).filter(([kind]) => kind !== "desk").map(([kind, { label }]) => new Option(label, kind));
+  layoutUI.kind.replaceChildren(placeholder, ...options);
   byId("register-tab").addEventListener("click", () => switchEditorWorkspace(false));
   layoutUI.toggle.addEventListener("click", () => switchEditorWorkspace(true));
-  layoutUI.add.addEventListener("click", () => startLayoutAction("add"));
-  layoutUI["quick-desk"].addEventListener("click", () => startLayoutAction("add", "desk"));
-  layoutUI["quick-rear"].addEventListener("click", () => {
-    const selected = selectedLayoutItems();
-    const shape = layoutUI["rear-shape"].value;
-    startLayoutAction("add", shape);
-    if (addingRearWorktop(state.layoutEdit) && selected.length === 1) previewWorktopOnDesk(state.layoutEdit, selected[0].object);
+  layoutUI.kind.addEventListener("change", () => {
+    const kind = layoutUI.kind.value;
+    layoutUI.kind.value = "";
+    if (kind) startLayoutAction("add", kind);
   });
+  layoutUI["quick-desk"].addEventListener("click", () => startLayoutAction("add", "desk"));
+  for (const button of layoutUI["quick-add"].querySelectorAll("[data-worktop]")) {
+    button.addEventListener("click", () => startLayoutAction("add", button.dataset.worktop));
+  }
   layoutUI["rear-shape"].addEventListener("change", () => {
     const edit = state.layoutEdit;
     if (state.busy || !addingRearWorktop(edit)) return;
@@ -1378,12 +1384,18 @@ function bindLayoutEditor() {
     });
   }
   layoutUI.region.addEventListener("click", () => {
-    state.layoutEdit.region = !state.layoutEdit.region;
+    const edit = state.layoutEdit;
+    if (!edit || state.busy || edit.action || edit.properties) return;
+    edit.region = !edit.region;
+    ui.editorMore.open = false;
     presentLayoutChange();
     ui.canvas.focus({ preventScroll: true });
   });
   layoutUI.individual.addEventListener("click", () => {
-    state.layoutEdit.individual = !state.layoutEdit.individual;
+    const edit = state.layoutEdit;
+    if (!edit || state.busy || edit.action || edit.properties) return;
+    edit.individual = !edit.individual;
+    ui.editorMore.open = false;
     chooseLayoutRefs([]);
     ui.canvas.focus({ preventScroll: true });
   });

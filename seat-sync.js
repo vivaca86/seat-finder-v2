@@ -94,9 +94,9 @@ function currentUndoRevision() {
 }
 
 function renderFloorUndo() {
-  syncUI.undo.hidden = state.mode !== "register" || !seatSync.canEdit || Boolean(state.photoEdit);
+  const pendingEdit = state.draft || state.spotEdit || state.photoEdit || state.layoutEdit?.action || state.layoutEdit?.properties;
+  syncUI.undo.hidden = state.mode !== "register" || !seatSync.canEdit || Boolean(pendingEdit);
   syncUI.undo.disabled = syncUI.undo.hidden || seatSync.status !== "ready" || seatSync.busy || state.busy ||
-    Boolean(state.draft || state.spotEdit || state.layoutEdit?.action || state.layoutEdit?.properties) ||
     currentUndoRevision() === null;
 }
 

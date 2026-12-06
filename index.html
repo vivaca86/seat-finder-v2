@@ -7,7 +7,7 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=worktop-hover-1">
+  <link rel="stylesheet" href="styles.css?v=placement-palette-1">
   <script defer src="workstations.js?v=end-worktops-1"></script>
   <script defer src="desk-placement.js?v=mobile-resume-1"></script>
   <script defer src="floor-objects.js?v=mobile-scope-1"></script>
@@ -18,8 +18,8 @@
   <script defer src="assets/floor-worktops.js"></script>
   <script defer src="map-view.js?v=worktop-hover-1"></script>
   <script defer src="desk-groups.js?v=mobile-resume-1"></script>
-  <script defer src="layout-editor.js?v=worktop-hover-1"></script>
-  <script defer src="seat-sync.js?v=worktop-hover-1"></script>
+  <script defer src="layout-editor.js?v=placement-palette-1"></script>
+  <script defer src="seat-sync.js?v=placement-palette-1"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
   <script defer src="batch-entry.js?v=list-entry-1"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
@@ -38,6 +38,12 @@
       <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></symbol>
       <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.2"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></symbol>
       <symbol id="i-workstation" viewBox="0 0 24 24"><path d="M3 5.5h18v7H3zM5 12.5V18m14-5.5V18M9 16h6v3H9z"/></symbol>
+      <symbol id="i-top-straight" viewBox="0 0 24 24"><path d="M3 9h18v6H3z" fill="currentColor" fill-opacity=".12"/></symbol>
+      <symbol id="i-top-corner" viewBox="0 0 24 24"><path d="m3.2 6.8 4.6-2.6 5.2 9h8v5.3h-9.3a4 4 0 0 1-3.5-2z" fill="currentColor" fill-opacity=".12"/></symbol>
+      <symbol id="i-top-single" viewBox="0 0 24 24"><path d="M3 4h10v16H3" opacity=".38"/><path d="M13 4h7v16h-7z" fill="currentColor" fill-opacity=".12"/></symbol>
+      <symbol id="i-top-double" viewBox="0 0 24 24"><path d="M3 3h10v18H3m0-9h10" opacity=".38"/><path d="M13 3h7v18h-7z" fill="currentColor" fill-opacity=".12"/><path d="M13 12h7"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="m9 5-6 6 6 6M4 11h9a7 7 0 0 1 7 7"/></symbol>
+      <symbol id="i-tools" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
       <symbol id="i-selection" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></symbol>
       <symbol id="i-blocked" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/></symbol>
   </defs></svg>
@@ -86,9 +92,12 @@
             </div>
           </div>
         </section>
-        <div id="editor-workspace-nav" role="group" aria-label="편집 모드" hidden>
-          <button type="button" id="register-tab" aria-pressed="true" aria-controls="register-panel">좌석 등록</button>
-          <button type="button" id="layout-toggle" aria-pressed="false" aria-controls="layout-toolbar">도면 편집</button>
+        <div id="editor-workspace-bar">
+          <div id="editor-workspace-nav" role="group" aria-label="편집 모드" hidden>
+            <button type="button" id="register-tab" aria-pressed="true" aria-controls="register-panel">좌석 등록</button>
+            <button type="button" id="layout-toggle" aria-pressed="false" aria-controls="layout-toolbar">도면 편집</button>
+          </div>
+          <button type="button" id="sync-undo" aria-label="이 층의 마지막 변경 되돌리기" title="이 층의 마지막 변경 되돌리기" hidden disabled><svg class="app-icon" aria-hidden="true"><use href="#i-undo"></use></svg></button>
         </div>
         <div class="sheet-heading">
           <div class="seat-identity">
@@ -141,9 +150,12 @@
             <p class="field-message" id="photo-message" role="status"></p>
           </div>
           <div class="layout-toolbar" id="layout-toolbar" hidden>
-            <div class="layout-row" id="layout-quick-add">
-              <button type="button" class="button button-primary map-action" id="layout-quick-desk">책상 추가</button>
-              <button type="button" class="button button-outline map-action" id="layout-quick-rear">상판 추가</button>
+            <div id="layout-quick-add" role="group" aria-label="책상·상판 배치">
+              <button type="button" class="placement-tool" id="layout-quick-desk" aria-label="책상 추가" title="곡면 책상 추가"><svg class="app-icon" aria-hidden="true"><use href="#i-workstation"></use></svg><span>책상</span></button>
+              <button type="button" class="placement-tool" id="layout-quick-rear" data-worktop="worktop-end" aria-label="뒤 직선 상판 추가" title="뒤 직선 상판 추가"><svg class="app-icon" aria-hidden="true"><use href="#i-top-straight"></use></svg><span>직선</span></button>
+              <button type="button" class="placement-tool" data-worktop="rounded-worktop-return" aria-label="뒤 코너 상판 추가" title="뒤 코너 상판 추가"><svg class="app-icon" aria-hidden="true"><use href="#i-top-corner"></use></svg><span>코너</span></button>
+              <button type="button" class="placement-tool" data-worktop="desk-end-single" aria-label="끝 한 칸 상판 추가" title="끝 한 칸 상판 추가"><svg class="app-icon" aria-hidden="true"><use href="#i-top-single"></use></svg><span>끝 1칸</span></button>
+              <button type="button" class="placement-tool" data-worktop="desk-end-double" aria-label="끝 두 칸 연결 상판 추가" title="끝 두 칸 연결 상판 추가"><svg class="app-icon" aria-hidden="true"><use href="#i-top-double"></use></svg><span>끝 2칸</span></button>
             </div>
             <div class="layout-row" id="layout-selection" hidden>
               <strong id="layout-selection-label" aria-live="polite"></strong>
@@ -218,13 +230,11 @@
             <p class="field-message register-message" id="register-message" role="status" hidden></p>
           </section>
           <details class="editor-more" id="editor-more" hidden>
-            <summary>편집 도구</summary>
+            <summary><svg class="app-icon" aria-hidden="true"><use href="#i-tools"></use></svg>편집 도구</summary>
             <div class="editor-more-panel">
               <button type="button" class="button button-outline map-action" id="batch-open" aria-haspopup="dialog" aria-controls="batch-dialog" hidden>번호 목록으로 등록</button>
               <div id="app-layout-more" hidden>
                 <div class="layout-row" id="layout-add-tools">
-                  <select id="layout-kind" aria-label="추가할 도면 요소"></select>
-                  <button type="button" class="button button-outline map-action" id="layout-add">추가</button>
                   <button type="button" class="button button-outline map-action" id="layout-region" aria-pressed="false">영역 선택</button>
                   <button type="button" class="button button-outline map-action" id="layout-individual" aria-pressed="false">묶음 선택</button>
                 </div>
@@ -242,8 +252,11 @@
                 <button type="button" class="button button-outline map-action" id="start-spot">좌석 점 추가</button>
                 <button type="button" class="button button-outline map-action" id="start-spot-removal">좌석 점 삭제</button>
               </div>
-              <button type="button" class="button button-outline map-action" id="sync-undo" title="이 층의 마지막 변경 되돌리기" hidden>되돌리기</button>
               <button type="button" class="button button-outline map-action" id="sync-open" aria-haspopup="dialog" hidden>백업·복구</button>
+              <details class="editor-other-objects">
+                <summary>기타 도면 요소</summary>
+                <select id="layout-kind" aria-label="추가할 기타 도면 요소"></select>
+              </details>
             </div>
           </details>
         </div>
