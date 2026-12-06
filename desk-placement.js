@@ -3,6 +3,7 @@ const workstationJoints = [
   [worktopA, [0, 0]], [[0, 0], worktopB],
   [worktopB, [worktopCorner, worktopLip]], [[-worktopCorner, worktopLip], worktopA]
 ];
+const mirroredJointIndex = [1, 0, 3, 2];
 const deskGeometryCache = new WeakMap();
 const angleDegrees = radians => radians * 180 / Math.PI;
 const signedDegrees = degrees => ((degrees % 360) + 540) % 360 - 180;
@@ -118,6 +119,10 @@ function joinedNeighbor(source, target, sourceJoint, targetJoint) {
   const [a, b] = workstationJoints[targetJoint].map(([x, y]) => ({ x, y }));
   const angle = directionOf(b, a) - directionOf(p, q);
   const m = deskGeometry(target).matrix.translate(b.x, b.y).rotate(angle).translate(-p.x, -p.y);
+  return workstationFromMatrix(source, m);
+}
+
+function workstationFromMatrix(source, m) {
   const sx = Math.hypot(m.a, m.b), sy = (m.a * m.d - m.b * m.c) / sx;
   const shear = (m.a * m.c + m.b * m.d) / (sx * sx);
   const bounds = profileBounds(deskProfiles["joined-workstation"], shear);
@@ -156,6 +161,115 @@ function moveToJoinedDesk(items, source, placed) {
   });
 }
 
+function distanceToDeskJoint(point, [a, b]) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
+}
+
+function nearestWorkstationEdge(parts, point, padding = 0) {
+  let closest = null, distance = Infinity;
+  const reach = padding + .000001;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i];
+    if (part.shape !== "joined-workstation") continue;
+    const geometry = deskGeometry(part), b = geometry.bounds;
+    if (point.x < b.left - reach || point.x > b.right + reach ||
+        point.y < b.top - reach || point.y > b.bottom + reach) continue;
+    if (insideDesk(point, geometry)) return part;
+    const gap = Math.min(...geometry.joints.map(seam => distanceToDeskJoint(point, seam)));
+    if (gap <= reach && gap < distance) { closest = part; distance = gap; }
+  }
+  return closest;
+}
+
+function workstationEdgeFits(source, target, j, adding, orientations) {
+  const seam = deskGeometry(target).joints[j], sourceJoints = deskGeometry(source).joints;
+  const proposals = [];
+  for (const i of (j < 2 ? [0, 1] : [2, 3])) {
+    const [a, b] = sourceJoints[i];
+    const fit = adding ? joinedNeighbor(source, target, i, j) : alignMovedDesk(source, [a, b], seam);
+    const mismatch = adding ? 0 : Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - Math.hypot(seam[0].x - seam[1].x, seam[0].y - seam[1].y));
+    for (const mirrored of orientations) {
+      const placed = mirrored ? mirroredNeighbor(fit, seam) : fit;
+      const dist = Math.hypot(placed.x - source.x, placed.y - source.y);
+      const turn = Math.abs(signedDegrees(placed.rotation - source.rotation));
+      const sourceJoint = mirrored ? mirroredJointIndex[i] : i;
+      proposals.push({ placed, seam, mateId: target.id, mirrored, sourceJoint, dist, turn, partial: mismatch > .25,
+        score: dist + turn / 100 + mismatch / 2 });
+    }
+  }
+  return proposals;
+}
+
+function validEdgeChoices(items, source, proposals, validate) {
+  proposals.sort((a, b) => a.mirrored - b.mirrored || a.turn - b.turn || a.dist - b.dist);
+  const choices = [];
+  for (const proposal of proposals) {
+    const { placed, seam, mateId, mirrored, sourceJoint } = proposal;
+    // A mirrored fit can offer the same side of the source desk again with a slightly different skew.
+    if (choices.some(other => other.sourceJoint === sourceJoint)) continue;
+    const snapped = moveToJoinedDesk(items, source, placed);
+    if (!validate(snapped)) choices.push({ items: snapped, seam, mateId, mirrored, sourceJoint });
+  }
+  return choices;
+}
+
+function workstationPrincipalScales(part) {
+  const { a, b, c, d } = deskGeometry(part).matrix;
+  const xx = a * a + b * b, yy = c * c + d * d, xy = a * c + b * d;
+  const major = Math.sqrt((xx + yy + Math.hypot(xx - yy, 2 * xy)) / 2);
+  return [major, Math.abs(a * d - b * c) / major];
+}
+
+function workstationEdgeObstruction(target, [a, b], parts) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const outward = deskGeometry(target).winding * .03 / Math.hypot(dx, dy);
+  const outside = [.2, .5, .8].map(t => ({ x: a.x + t * dx + outward * dy, y: a.y + t * dy - outward * dx }));
+  return parts.find(part => part.id !== target.id && outside.some(p => insideDesk(p, deskGeometry(part))));
+}
+
+function snapWorkstationToEdge(items, targetId, pointBoard, scene, validate, choice = 0, flipped, allowReframe = true) {
+  const anchor = items.find(item => item.object.shape === "joined-workstation");
+  const target = scene.parts.find(part => part.id === targetId && part.shape === "joined-workstation");
+  if (!anchor || !target) return { items, choices: 0, error: "연결할 다른 곡면 책상의 모서리를 선택하세요." };
+  const source = anchor.object, adding = Boolean(anchor.newDesk);
+  const joints = deskGeometry(target).joints;
+  const distances = joints.map(seam => distanceToDeskJoint(pointBoard, seam));
+  const index = distances.indexOf(Math.min(...distances));
+  const base = adding && flipped ? mirrorWorktop(source) : source;
+  const orientations = flipped === undefined ? [false, true] : [flipped];
+  const fits = part => workstationEdgeFits(part, target, index, adding, orientations).filter(fit => !fit.partial);
+  const rigid = fits(base);
+  let choices = validEdgeChoices(items, source, rigid, validate);
+  let lengthsMatch = rigid.length > 0;
+  if (!choices.length && !adding && allowReframe) {
+    const src = workstationPrincipalScales(base), dst = workstationPrincipalScales(target);
+    if (src.every((s, i) => Math.abs(s / dst[i] - 1) <= .02)) {
+      // A traced row projects a standard desk differently at each 60-degree turn.
+      // Rotate in its own frame to preserve both of the source's principal scales.
+      const m = deskGeometry(base).matrix;
+      const projected = [-60, 60].flatMap(turn => fits(workstationFromMatrix(base, m.rotate(turn))));
+      for (const fit of projected) {
+        fit.turn = Math.abs(signedDegrees(fit.placed.rotation - source.rotation));
+        fit.dist = Math.hypot(fit.placed.x - source.x, fit.placed.y - source.y);
+      }
+      choices = validEdgeChoices(items, source, projected, validate);
+      lengthsMatch ||= projected.length > 0;
+    }
+  }
+  if (!choices.length) {
+    const obstruction = workstationEdgeObstruction(target, joints[index], scene.parts);
+    let error = "선택한 모서리에 연결할 공간이 없습니다. 다른 모서리를 선택하세요.";
+    if (obstruction?.kind === "desk") error = "이 모서리에는 이미 다른 책상이 붙어 있습니다. 다른 모서리를 선택하세요.";
+    else if (obstruction?.kind === "cabinet") error = "이 모서리는 수납장이나 칸막이로 막혀 있습니다. 다른 모서리를 선택하세요.";
+    else if (!lengthsMatch) error = "두 책상의 모서리 길이가 다릅니다. 다른 모서리를 선택하세요.";
+    return { items, choices: 0, error };
+  }
+  const { items: snapped, seam, mateId, mirrored } = choices[((choice % choices.length) + choices.length) % choices.length];
+  return { items: snapped, seam, mateId, mirrored, choices: choices.length };
+}
+
 function snapWorkstation(items, edit, scene, validate) {
   const anchor = items.find(item => item.ref?.id === edit.grabbedId && item.object.shape === "joined-workstation") ??
     items.find(item => item.object.shape === "joined-workstation");
@@ -172,20 +286,9 @@ function snapWorkstation(items, edit, scene, validate) {
   for (const target of scene.parts) {
     if (target.shape !== "joined-workstation" ||
         Math.hypot(target.x - source.x, target.y - source.y) > limit + (Math.hypot(target.width, target.height) + Math.hypot(source.width, source.height)) / 2) continue;
-    const joints = deskGeometry(target).joints;
-    for (const [j, seam] of joints.entries()) {
-      for (const i of (j < 2 ? [0, 1] : [2, 3])) {
-        const [a, b] = deskGeometry(base).joints[i];
-        const fit = adding ? joinedNeighbor(base, target, i, j) : alignMovedDesk(base, [a, b], seam);
-        const mismatch = adding ? 0 : Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - Math.hypot(seam[0].x - seam[1].x, seam[0].y - seam[1].y));
-        for (const mirrored of orientations) {
-          const placed = mirrored ? mirroredNeighbor(fit, seam) : fit;
-          const dist = Math.hypot(placed.x - source.x, placed.y - source.y);
-          const turn = Math.abs(signedDegrees(placed.rotation - source.rotation));
-          if (dist > limit || turn > maxTurn) continue;
-          proposals.push({ placed, seam, mateId: target.id, mirrored, partial: mismatch > .25,
-            score: dist + turn / 100 + mismatch / 2 });
-        }
+    for (const j of deskGeometry(target).joints.keys()) {
+      for (const candidate of workstationEdgeFits(base, target, j, adding, orientations)) {
+        if (candidate.dist <= limit && candidate.turn <= maxTurn) proposals.push(candidate);
       }
     }
   }

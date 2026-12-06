@@ -223,11 +223,14 @@ class MapView {
         this.partDrag.move(this.toFloor(next));
       } else if (this.moved) {
         this.pan(next.x - previous.x, next.y - previous.y);
-      } else if (Math.hypot(next.x - this.downPoint.x, next.y - this.downPoint.y) > 5) {
+      } else {
+        const dx = next.x - this.downPoint.x, dy = next.y - this.downPoint.y;
+        const dragThreshold = event.pointerType === "touch" ? 10 : 5;
+        if (Math.hypot(dx, dy) <= dragThreshold) return;
         this.moved = true;
         this.partDrag = this.beginPartDrag(this.toFloor(this.downPoint));
         if (this.partDrag) this.partDrag.move(this.toFloor(next));
-        else this.pan(next.x - this.downPoint.x, next.y - this.downPoint.y);
+        else this.pan(dx, dy);
       }
       this.canvas.classList.toggle("is-panning", this.moved);
     });

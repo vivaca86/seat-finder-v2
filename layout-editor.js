@@ -3,7 +3,8 @@ const layoutUI = Object.fromEntries([
   "edit-size", "remove", "step", "step-label", "apply", "cancel", "properties", "width", "height",
   "rotate-left", "rotate-right", "rotate-handle", "shape", "shape-field", "label", "label-field",
   "save-size", "cancel-size", "message", "individual", "group", "ungroup", "dimensions",
-  "place-rotation", "turn-left", "turn-right", "place-flip", "flip", "feedback"
+  "place-rotation", "property-rotation", "turn-left", "turn-right", "place-flip", "flip", "feedback",
+  "edge-tools", "snap-edge", "snap-next"
 ].map(key => [key, document.getElementById(`layout-${key}`)]));
 
 function activeFloorParts(layout = state) {
@@ -60,6 +61,16 @@ function withWorkstationSeats(layout, selection) {
   return selection.concat(layoutItems(layout).filter(item => ids.has(item.seats?.spot?.id)));
 }
 
+function layoutPlacementPoint(edit) {
+  return edit.point ?? (edit.edgeFit?.point && mapView.plan.fromBoard(edit.edgeFit.point));
+}
+
+function fitChosenEdge(items, edit, scene, validate, flipped, allowReframe = true) {
+  const { targetId, point, choice } = edit.edgeFit;
+  if (!targetId) return { items, error: "붙일 기존 책상의 모서리를 눌러 주세요." };
+  return snapWorkstationToEdge(items, targetId, point, scene, validate, choice, flipped, allowReframe);
+}
+
 function layoutPlacement(edit, point, selection, layout) {
   const board = mapView.plan.toBoard(point);
   let items;
@@ -83,6 +94,7 @@ function layoutPlacement(edit, point, selection, layout) {
   }
   const scene = deskPlacementScene(layout, items);
   const validate = candidate => layoutPlacementError(candidate, layout, scene);
+  if (edit.edgeFit) return fitChosenEdge(items, edit, scene, validate, edit.flipped);
   const placement = snapWorkstation(items, edit, scene, validate);
   return { ...placement, error: placement.seam ? "" : validate(placement.items) };
 }
@@ -126,8 +138,13 @@ function propertyPlacement(layout, selection, changes, edit) {
   if (part.shape !== "joined-workstation") return { items };
   const scene = deskPlacementScene(layout, items);
   const validate = candidate => layoutPlacementError(candidate, layout, scene);
+  if (edit.edgeFit) {
+    const preserveHandedness = edit.properties?.flipped !== undefined;
+    const resized = changes.width !== undefined || changes.height !== undefined;
+    return fitChosenEdge(items, edit, scene, validate, preserveHandedness ? false : undefined, !resized);
+  }
   const placed = changes.rotation === undefined && changes.worktopShear === undefined ? { items } : snapWorkstation(items, {
-    snapDistance: edit.snapDistance, turnTolerance: 2.501, allowMirror: edit.properties?.flipped === undefined
+    snapDistance: edit.snapDistance, turnTolerance: 10, allowMirror: edit.properties?.flipped === undefined
   }, scene, validate);
   return { ...placed, error: placed.seam ? "" : validate(placed.items) };
 }
@@ -136,12 +153,13 @@ function visibleLayoutPlacement() {
   const edit = state.layoutEdit;
   if (!edit) return null;
   if (edit.properties?.groupId) return visibleDeskGroupRotation();
-  const point = edit.point ?? edit.hoverPoint;
+  const point = layoutPlacementPoint(edit) ?? edit.hoverPoint;
   if ((edit.action === "add" || edit.action === "move") && point) {
     const selection = selectedLayoutItems();
     if (edit.action === "move" && !selection.length) return null;
     const placement = layoutPlacement(edit, point, selection, state);
-    return { ...previewLayoutItems(placement.items), ...placement };
+    const anchor = edit.action === "add" && edit.adding === "desk" && edit.point ? placement.items[0].object : null;
+    return { ...previewLayoutItems(placement.items, anchor), ...placement };
   }
   if (edit.properties) {
     const selection = selectedLayoutItems();
@@ -162,7 +180,7 @@ function layoutPainting(placement) {
     return {
       parts: parts.map(part => changes.get(part.id) ?? part).concat(objects.filter(item => !item.ref).map(item => item.object)),
       selection: placement.items.filter(item => !linked.has(item.newSpotId ?? item.seats?.spot?.id)).map(item => item.object),
-      rotationPart: !state.busy && seatSync.canEdit ? placement.anchor : null,
+      rotationPart: !state.busy && seatSync.canEdit && !edit.edgeFit ? placement.anchor : null,
       seam: placement.seam
     };
   }
@@ -175,21 +193,32 @@ function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
   const edit = state.layoutEdit;
   if (!edit || edit.dragging) return;
   const placing = edit.action === "move" || edit.action === "add";
+  const edgeFit = edit.edgeFit;
+  layoutUI["step-label"].hidden = Boolean(edgeFit);
+  layoutUI["snap-edge"].setAttribute("aria-pressed", String(Boolean(edgeFit)));
+  layoutUI["snap-next"].hidden = !edgeFit || !(placement?.choices > 1);
+  layoutUI["place-rotation"].hidden = Boolean(edgeFit) || edit.action !== "add" || edit.adding !== "desk";
+  layoutUI["property-rotation"].hidden = Boolean(edgeFit);
   if (edit.properties && !edit.properties.groupId) {
     layoutUI.flip.hidden = edit.properties.original.shape !== "joined-workstation" || layoutUI.shape.value !== "joined-workstation";
   }
   layoutUI["place-flip"].setAttribute("aria-pressed", String(placement?.mirrored ?? Boolean(edit.flipped)));
   layoutUI.flip.setAttribute("aria-pressed", String(Boolean(edit.properties?.flipped || placement?.mirrored)));
-  if (placing) layoutUI.apply.disabled = state.busy || !edit.point || !placement || Boolean(placement.error);
-  if (edit.properties) layoutUI["save-size"].disabled = state.busy || Boolean(placement?.error);
+  const waitingForEdge = edgeFit && !placement?.seam;
+  if (placing) layoutUI.apply.disabled = state.busy || !layoutPlacementPoint(edit) || !placement || Boolean(placement.error || waitingForEdge);
+  if (edit.properties) layoutUI["save-size"].disabled = state.busy || Boolean(placement?.error || waitingForEdge);
   const desk = placing && (edit.adding === "desk" && edit.action === "add" || placement?.items.some(i => i.object.shape === "joined-workstation"));
   const dragHint = !edit.action && !edit.properties && edit.selected.some(ref => ref.kind === "desk");
   const snappedMessage = placement?.mirrored || edit.properties?.flipped ? "좌우 반전 · 모서리 맞춤" : "모서리 맞춤";
-  const message = placement?.error || (seam ? snappedMessage : desk ? "기존 책상 가장자리 가까이 놓으면 자동으로 붙습니다." :
+  const edgeMessage = edgeFit && (!edgeFit.targetId ? "붙일 기존 책상의 모서리를 눌러 주세요." :
+    placement?.choices > 1 ? `모서리 맞춤 · 방향 ${edgeFit.choice % placement.choices + 1}/${placement.choices}` : "");
+  const addHint = desk && edit.action === "add" && edit.point;
+  const message = edgeMessage || placement?.error || (seam ? snappedMessage : addHint ? "↻를 끌어 돌리거나 모서리 맞춤으로 붙일 곳을 고르세요." :
+    desk ? "기존 책상 가장자리 가까이 놓으면 자동으로 붙습니다." :
     dragHint ? "책상을 잡아 끌면 의자도 함께 이동합니다." : "");
   layoutUI.feedback.textContent = message;
   layoutUI.feedback.hidden = !message;
-  layoutUI.feedback.classList.toggle("is-error", Boolean(placement?.error));
+  layoutUI.feedback.classList.toggle("is-error", Boolean(placement?.error && !edgeMessage));
 }
 
 function renderLayoutEditor() {
@@ -208,7 +237,10 @@ function renderLayoutEditor() {
   layoutUI.toggle.textContent = edit ? "편집 완료" : "도면 편집";
   layoutUI.toggle.setAttribute("aria-expanded", String(Boolean(edit)));
   layoutUI.toolbar.hidden = !edit;
-  if (!edit) return;
+  if (!edit) {
+    document.body.classList.remove("is-picking-edge");
+    return;
+  }
 
   const group = selectedDeskGroup(selection);
   const eligible = groupableLayoutSelection(selection);
@@ -229,7 +261,11 @@ function renderLayoutEditor() {
   layoutUI["edit-size"].setAttribute("aria-expanded", String(properties));
   layoutUI.properties.hidden = !properties;
   layoutUI.step.hidden = !action;
-  layoutUI["place-rotation"].hidden = action !== "add" || edit.adding !== "desk";
+  const singleDesk = selection.length === 1 && selection[0].object.shape === "joined-workstation";
+  layoutUI["edge-tools"].hidden = !(action === "add" && edit.adding === "desk" ||
+    singleDesk && (action === "move" || properties && !group && layoutUI.shape.value === "joined-workstation"));
+  if (layoutUI["edge-tools"].hidden) edit.edgeFit = null;
+  document.body.classList.toggle("is-picking-edge", Boolean(edit.edgeFit));
   const deleting = action === "remove";
   const moving = action === "move";
   layoutUI["step-label"].textContent = deleting ? (selection.length > 1 ? `요소 ${selection.length}개 삭제` : `${selectionName(selection)} 삭제`) :
@@ -238,12 +274,12 @@ function renderLayoutEditor() {
   layoutUI.apply.textContent = deleting ? "삭제 확인" : moving ? "이 위치로 이동" : "이 위치에 추가";
   layoutUI.apply.classList.toggle("button-primary", !deleting);
   layoutUI.apply.classList.toggle("button-danger", deleting);
-  layoutUI.apply.disabled = state.busy || (deleting ? !selection.length : !edit.point);
+  layoutUI.apply.disabled = state.busy || (deleting ? !selection.length : !layoutPlacementPoint(edit));
 
   layoutUI.move.disabled = state.busy || !selection.length;
   layoutUI.remove.disabled = state.busy || !selection.length;
   for (const key of ["kind", "add", "region", "individual", "group", "ungroup", "edit-size", "clear", "cancel", "rotate-left", "rotate-right",
-    "shape", "label", "save-size", "cancel-size", "turn-left", "turn-right", "flip", "place-flip"]) {
+    "shape", "label", "save-size", "cancel-size", "turn-left", "turn-right", "flip", "place-flip", "snap-edge", "snap-next"]) {
     layoutUI[key].disabled = state.busy;
   }
   layoutUI.width.disabled = state.busy || layoutUI.dimensions.hidden;
@@ -297,11 +333,21 @@ function layoutPlacementError(items, layout, scene = deskPlacementScene(layout, 
 
 function pickLayoutLocation(point, pointerType) {
   const edit = state.layoutEdit;
+  if (edit.edgeFit) {
+    const board = mapView.plan.toBoard(point);
+    const selectedIds = new Set(edit.selected.map(ref => ref.id));
+    const desks = activeFloorParts().filter(p => p.shape === "joined-workstation" && !selectedIds.has(p.id));
+    const padding = Math.min(6, (pointerType === "touch" ? 14 : 8) / mapView.boardScale);
+    const target = nearestWorkstationEdge(desks, board, padding);
+    edit.edgeFit = { targetId: target?.id, point: target ? board : null, choice: 0 };
+    presentLayoutChange();
+    return;
+  }
   if (edit.action === "remove" || edit.properties) return;
   if (edit.action) {
     edit.point = { x: point.x, y: point.y };
     edit.hoverPoint = null;
-    edit.snapDistance = layoutSnapDistance();
+    edit.snapDistance = layoutSnapDistance(edit.heading !== undefined);
     presentLayoutChange();
     if (!layoutUI.apply.disabled && pointerType === "keyboard") layoutUI.apply.focus({ preventScroll: true });
     return;
@@ -335,8 +381,10 @@ function affectedLayoutSeats(selection) {
   return selection.flatMap(item => item.seats?.seats ?? []);
 }
 
-function layoutSnapDistance() {
-  return Math.max(2, Math.min(15, 22 / mapView.boardScale));
+function layoutSnapDistance(rotating = false) {
+  const touch = matchMedia("(pointer: coarse)").matches;
+  const pixels = rotating ? (touch ? 38 : 32) : 22;
+  return Math.max(2, Math.min(rotating ? 18 : 15, pixels / mapView.boardScale));
 }
 
 function hoverLayoutDesk(point) {
@@ -345,9 +393,9 @@ function hoverLayoutDesk(point) {
   if (point && !edit.action && !edit.properties && !edit.region) {
     return layoutPartAt(activeFloorParts(), mapView.plan.toBoard(point), 0)?.kind === "desk";
   }
-  if (edit.action !== "add" || edit.adding !== "desk" || edit.point) return;
+  if (edit.action !== "add" || edit.adding !== "desk" || edit.point || edit.edgeFit) return;
   edit.hoverPoint = point;
-  edit.snapDistance = layoutSnapDistance();
+  edit.snapDistance = layoutSnapDistance(edit.heading !== undefined);
   renderPins();
 }
 
@@ -394,7 +442,7 @@ function startLayoutAction(action) {
   const edit = state.layoutEdit;
   const selected = selectedLayoutItems();
   if (action !== "add" && !selected.length) return;
-  Object.assign(edit, { action, point: null, hoverPoint: null, heading: undefined, flipped: undefined, grabOrigin: null, grabbedId: null,
+  Object.assign(edit, { action, point: null, hoverPoint: null, heading: undefined, flipped: undefined, edgeFit: null, grabOrigin: null, grabbedId: null,
     snapDistance: layoutSnapDistance(), baseRevision: seatSync.records.get(state.floor)?.revision ?? 0,
     adding: layoutUI.kind.value, newSpotId: action === "add" ? `manual-${crypto.randomUUID()}` : null, properties: false });
   if (action === "add") edit.selected = [];
@@ -418,7 +466,7 @@ function openLayoutProperties() {
   if (state.busy || state.layoutEdit?.properties) return;
   const group = selectedDeskGroup(selection);
   state.layoutEdit.baseRevision = seatSync.records.get(state.floor)?.revision ?? 0;
-  state.layoutEdit.snapDistance = layoutSnapDistance();
+  state.layoutEdit.snapDistance = layoutSnapDistance(true);
   if (group) {
     state.layoutEdit.properties = { groupId: group.id, original: deskGroupCenter(selection), rotation: 0 };
     layoutUI["shape-field"].hidden = true;
@@ -460,29 +508,45 @@ function setLayoutRotation(rotation) {
   renderPins();
 }
 
-function rotationBearing(event, object) {
-  const point = mapView.screenPoint(event);
-  const center = mapView.toScreen(mapView.plan.fromBoard(object));
-  const x = point.x - center.x, y = point.y - center.y;
-  return Math.hypot(x, y) < 12 ? null : Math.atan2(y, x) * 180 / Math.PI;
+function rotationBearing(event, frame) {
+  const dx = event.clientX - frame.x, dy = event.clientY - frame.y;
+  if (Math.hypot(dx, dy) < 12) return null;
+  return angleDegrees(Math.atan2(dy / frame.scaleY, dx / frame.scaleX));
 }
 
 function bindLayoutRotation() {
   const handle = layoutUI["rotate-handle"];
   let drag;
+  const operation = () => {
+    const edit = state.layoutEdit;
+    if (!edit || edit.edgeFit || state.busy || !seatSync.canEdit) return null;
+    return edit.properties || (edit.action === "add" && edit.adding === "desk" && edit.point ? edit.newSpotId : null);
+  };
   handle.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || drag || state.busy || !seatSync.canEdit) return;
-    const draft = state.layoutEdit?.properties;
-    if (!draft) return;
-    const bearing = rotationBearing(event, mapView.rotationPart ?? draft.original);
+    const token = operation(), pivot = mapView.rotationPart;
+    if (event.button !== 0 || drag || !token || !pivot) return;
+    const edit = state.layoutEdit;
+    // Snap feedback can wrap the toolbar and move the canvas during this gesture.
+    const center = mapView.toScreen(mapView.plan.fromBoard(pivot));
+    const rect = mapView.canvas.getBoundingClientRect();
+    const frame = { x: rect.left + center.x, y: rect.top + center.y,
+      scaleX: mapView.scaleX * mapView.plan.frame.width / boardSize, scaleY: mapView.boardScale };
+    const bearing = rotationBearing(event, frame);
     if (bearing === null) return;
-    drag = { pointerId: event.pointerId, draft, start: draft.rotation, offset: draft.rotation - bearing };
+    drag = { pointerId: event.pointerId, token, frame, start: edit.properties ? edit.properties.rotation : edit.heading,
+      snapDistance: edit.snapDistance, offset: pivot.rotation - bearing };
     handle.setPointerCapture(event.pointerId);
   });
   const move = event => {
-    if (!drag || event.pointerId !== drag.pointerId || state.layoutEdit?.properties !== drag.draft) return;
-    const bearing = rotationBearing(event, mapView.rotationPart ?? drag.draft.original);
-    if (bearing !== null) setLayoutRotation(bearing + drag.offset);
+    if (!drag || event.pointerId !== drag.pointerId || operation() !== drag.token) return;
+    const bearing = rotationBearing(event, drag.frame);
+    if (bearing === null) return;
+    state.layoutEdit.snapDistance = layoutSnapDistance(true);
+    if (state.layoutEdit.properties) setLayoutRotation(bearing + drag.offset);
+    else {
+      state.layoutEdit.heading = signedDegrees(bearing + drag.offset);
+      renderPins();
+    }
   };
   handle.addEventListener("pointermove", move);
   handle.addEventListener("pointerup", event => {
@@ -492,8 +556,10 @@ function bindLayoutRotation() {
   });
   const cancel = event => {
     if (event.pointerId !== drag?.pointerId) return;
-    if (state.layoutEdit?.properties === drag.draft) {
-      drag.draft.rotation = drag.start;
+    if (operation() === drag.token) {
+      if (state.layoutEdit.properties) state.layoutEdit.properties.rotation = drag.start;
+      else state.layoutEdit.heading = drag.start;
+      state.layoutEdit.snapDistance = drag.snapDistance;
       renderPins();
     }
     drag = null;
@@ -551,7 +617,7 @@ function updateLayoutObjects(layout, edit, action, properties) {
     return { error: "선택한 요소가 변경되었습니다. 다시 선택하세요." };
   }
   if (action === "add" || action === "move") {
-    const { items, error, mateId } = layoutPlacement(edit, edit.point, selected, layout);
+    const { items, error, mateId } = layoutPlacement(edit, layoutPlacementPoint(edit), selected, layout);
     if (error) return { error };
     const result = storeLayoutPlacement(layout, items);
     const desks = items.filter(item => item.object.kind !== "seat");
@@ -592,7 +658,7 @@ function updateLayoutObjects(layout, edit, action, properties) {
     const { items, error, mateId } = propertyPlacement(layout, selected, properties, edit);
     if (error) return { error };
     storeLayoutPlacement(layout, items);
-    if ((properties.rotation !== undefined || properties.worktopShear !== undefined) && items[0].object.shape === "joined-workstation") {
+    if ((edit.edgeFit || properties.rotation !== undefined || properties.worktopShear !== undefined) && items[0].object.shape === "joined-workstation") {
       joinWorkstationGroup(layout, selected[0].ref.id, mateId);
     }
     return { selected: edit.selected };
@@ -605,7 +671,7 @@ function updateLayoutObjects(layout, edit, action, properties) {
 async function saveLayoutChange(action, properties) {
   const edit = state.layoutEdit;
   if (!edit || state.busy || !action) return;
-  if ((action === "move" || action === "add") && !edit.point) return;
+  if ((action === "move" || action === "add") && !layoutPlacementPoint(edit)) return;
   const pending = { ...edit };
   setBusy(true);
   if (edit.properties) renderLayoutDrawing();
@@ -657,6 +723,19 @@ function bindLayoutEditor() {
     if (opening) ui.canvas.focus({ preventScroll: true });
   });
   layoutUI.add.addEventListener("click", () => startLayoutAction("add"));
+  layoutUI["snap-edge"].addEventListener("click", () => {
+    const edit = state.layoutEdit;
+    if (!edit || state.busy || layoutUI["edge-tools"].hidden) return;
+    edit.hoverPoint = null;
+    edit.edgeFit = edit.edgeFit ? null : { choice: 0 };
+    presentLayoutChange();
+  });
+  layoutUI["snap-next"].addEventListener("click", () => {
+    const fit = state.layoutEdit?.edgeFit;
+    if (!fit?.targetId || state.busy) return;
+    fit.choice++;
+    renderPins();
+  });
   layoutUI["place-flip"].addEventListener("click", () => {
     const edit = state.layoutEdit;
     if (state.busy || edit?.action !== "add" || edit.adding !== "desk") return;
@@ -675,7 +754,8 @@ function bindLayoutEditor() {
       if (state.busy || edit?.action !== "add" || edit.adding !== "desk") return;
       const preview = visibleLayoutPlacement()?.items[0]?.object;
       const base = preview ?? newWorkstation(mapView.plan.toBoard(mapView.center), activeFloorParts(), edit);
-      edit.heading = signedDegrees(base.rotation + degrees);
+      edit.heading = signedDegrees((edit.heading ?? base.rotation) + degrees);
+      edit.snapDistance = layoutSnapDistance(true);
       renderPins();
     });
   }
@@ -704,7 +784,10 @@ function bindLayoutEditor() {
   layoutUI["cancel-size"].addEventListener("click", cancelLayoutAction);
   layoutUI["edit-size"].addEventListener("click", openLayoutProperties);
   bindLayoutRotation();
-  layoutUI.properties.addEventListener("input", () => renderPins());
+  layoutUI.properties.addEventListener("input", event => {
+    if (event.target === layoutUI.shape) renderLayoutEditor();
+    renderPins();
+  });
   bindLayoutTouchButtons();
   layoutUI.properties.addEventListener("submit", event => {
     event.preventDefault();
@@ -716,7 +799,7 @@ function bindLayoutEditor() {
       return;
     }
     const properties = layoutPropertyChanges(draft);
-    if (!Object.keys(properties).length) {
+    if (!Object.keys(properties).length && !state.layoutEdit.edgeFit) {
       cancelLayoutAction();
       return;
     }

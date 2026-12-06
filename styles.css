@@ -259,7 +259,11 @@ body.is-placing-part .map-stage canvas { cursor: crosshair; }
 .map-stage canvas.is-panning, body.is-placing-spot .map-stage canvas.is-panning,
 body.is-layout-editing .map-stage canvas.is-panning { cursor: grabbing; }
 .map-stage canvas:focus-visible { outline-offset: -3px; }
-.marker-layer.is-selecting-region .map-marker { pointer-events: none; }
+.marker-layer.is-selecting-region .map-marker, .is-picking-edge .map-marker { pointer-events: none; }
+body.is-picking-edge .map-stage canvas { cursor: crosshair; }
+@media (pointer: coarse) {
+  #layout-edge-tools button, .layout-rotation-controls .button, .map-rotation-handle { min-height: 44px; min-width: 44px; }
+}
 .map-label-layer, .marker-layer { position: absolute; inset: 0; pointer-events: none; }
 .map-rotation-handle {
   position: absolute;
