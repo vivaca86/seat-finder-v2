@@ -48,6 +48,7 @@ body[data-mode="find"] .header-row { justify-content: center; }
 .header-actions { flex: none; display: flex; gap: 5px; }
 .sync-dialog { width: min(390px, calc(100% - 24px)); max-height: calc(100svh - 28px); padding: 18px; border: 1px solid var(--border); border-radius: 8px; color: inherit; background: #fff; }
 .sync-dialog::backdrop { background: #25393265; }
+#undo-codes { max-height: 32vh; overflow: auto; overflow-wrap: anywhere; }
 .sync-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
 .sync-heading h2 { font-size: 1.05rem; }
 .sync-import { margin-block: 12px; padding: 11px; border: 1px solid #d7e6e1; border-radius: 6px; background: #f5faf8; }

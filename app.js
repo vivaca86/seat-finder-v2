@@ -92,6 +92,96 @@ function claimedSpotId(seat, points) {
   return seat.spotId ?? nearestSeatSpot(points, seat, 21)?.id;
 }
 
+function sameSeatRecord(a, b) {
+  return Boolean(a && b && ["id", "code", "zone", "areaId", "spotId", "x", "y"].every(key => a[key] === b[key]));
+}
+
+function sameSeatCoordinates(a, b) {
+  return Boolean(a && b && Math.abs(a.x - b.x) < 0.00001 && Math.abs(a.y - b.y) < 0.00001);
+}
+
+function seatRosterError(seats) {
+  const ids = new Set(), codes = new Set();
+  for (const seat of seats) {
+    const code = codeKey(seat.code);
+    if (!seat.id.trim() || !code) return "빈 등록 좌석 ID 또는 번호가 있습니다.";
+    if (ids.has(seat.id) || codes.has(code)) return `${seat.code} 좌석의 ID 또는 번호가 중복됩니다.`;
+    ids.add(seat.id);
+    codes.add(code);
+  }
+  return "";
+}
+
+function seatLinks(layout, floor, legacySeatsToCheck = null) {
+  const points = allSeatSpots(layout, floor);
+  const spots = new Map(points.map(spot => [spot.id, spot]));
+  const links = new Map(), claimed = new Map(), issues = new Map();
+  const report = (key, message) => issues.set(JSON.stringify(key), message);
+  function checkPairs(items, kind, label) {
+    const seen = new Set();
+    const ordered = [...items].sort((a, b) => a.x - b.x);
+    for (const [index, item] of ordered.entries()) {
+      if (seen.has(item.id)) report([kind, "id", item.id], `${label} ID ${item.id}가 중복됩니다.`);
+      seen.add(item.id);
+      for (let i = index - 1; i >= 0 && item.x - ordered[i].x < 0.00001; i--) {
+        const other = ordered[i];
+        if (!sameSeatCoordinates(item, other)) continue;
+        report([kind, "xy", ...[item.id, other.id].sort()],
+          `${label} ${item.code ?? item.id}, ${other.code ?? other.id}의 위치가 겹칩니다.`);
+      }
+    }
+  }
+  checkPairs(points, "spots", "좌석 점");
+  checkPairs(layout.seats.filter(seat => !seat.areaId), "pins", "등록 좌석");
+  const linkedDesks = new Map();
+  for (const desk of layout.objects ?? floors.get(floor).plan.objects) {
+    if (desk.kind !== "desk" || !desk.spotId) continue;
+    const id = desk.spotId;
+    if (!spots.has(id)) report(["desk-spot", desk.id, id], "책상에 연결된 좌석 점이 없습니다.");
+    const others = linkedDesks.get(id) ?? [];
+    for (const other of others) report(["desks", id, ...[other, desk.id].sort()], "여러 책상이 같은 좌석 점에 연결됩니다.");
+    others.push(desk.id);
+    linkedDesks.set(id, others);
+  }
+  for (const seat of layout.seats) {
+    const id = claimedSpotId(seat, points);
+    links.set(seat.id, id ?? null);
+    if (!id) continue;
+    const point = spots.get(id);
+    if (!point) report(["missing", seat.id, id], `${seat.code} 번호에 연결된 좌석 점이 없습니다.`);
+    else if ((seat.spotId || !legacySeatsToCheck || legacySeatsToCheck.has(seat.id)) && !sameSeatCoordinates(seat, point)) {
+      report(["offset", seat.id, id, seat.x, seat.y, point.x, point.y], `${seat.code} 번호와 좌석 점의 위치가 다릅니다.`);
+    }
+    const others = claimed.get(id) ?? [];
+    for (const other of others) {
+      report(["occupied", id, ...[other.id, seat.id].sort()], `${other.code}, ${seat.code} 번호가 같은 좌석 점에 연결됩니다.`);
+    }
+    others.push(seat);
+    claimed.set(id, others);
+  }
+  return { links, issues };
+}
+
+function retainedSeatError(original, revised, floor, allowAdded = false) {
+  const rosterError = seatRosterError(original.seats) || seatRosterError(revised.seats);
+  if (rosterError) return rosterError;
+  if (!allowAdded && original.seats.length !== revised.seats.length) return "등록 좌석 수가 달라졌습니다.";
+  const before = seatLinks(original, floor);
+  const after = seatLinks(revised, floor, allowAdded ? new Set(before.links.keys()) : null);
+  const revisedSeats = new Map(revised.seats.map(seat => [seat.id, seat]));
+  for (const seat of original.seats) {
+    const next = revisedSeats.get(seat.id);
+    if (!next || seat.code !== next.code || seat.zone !== next.zone) return `${seat.code} 좌석의 ID, 번호 또는 구역이 바뀌었습니다.`;
+    if (next.areaId !== seat.areaId || ((seat.areaId || seat.spotId) && next.spotId !== seat.spotId) ||
+        before.links.get(seat.id) !== after.links.get(seat.id)) return `${seat.code} 번호에 연결된 좌석이 바뀌었습니다.`;
+    if (!seat.areaId && !before.links.get(seat.id) && !sameSeatCoordinates(seat, next)) {
+      return `좌석 점이 없는 기존 번호 ${seat.code}의 위치가 바뀌었습니다.`;
+    }
+  }
+  for (const [key, message] of after.issues) if (!before.issues.has(key)) return message;
+  return "";
+}
+
 function storageKeys(floor = state.floor) {
   const base = `seat-finder.floor-${floor}`;
   return { seats: `${base}.v1`, spots: `${base}.custom-spots.v1`, layout: `${base}.layout.v2` };
@@ -122,11 +212,17 @@ function validateSeatData(layout, floor) {
 function readLocalSeatData(floor) {
   const keys = storageKeys(floor);
   const raw = localStorage.getItem(keys.layout);
-  return validateSeatData(raw === null ? {
+  const local = raw === null ? {
     seats: JSON.parse(localStorage.getItem(keys.seats) ?? "[]"),
     customSpots: JSON.parse(localStorage.getItem(keys.spots) ?? "[]"),
     removedSpotIds: []
-  } : JSON.parse(raw), floor);
+  } : JSON.parse(raw);
+  const layout = validateSeatData(local, floor);
+  if (local.groups?.length && (local.groups.length !== layout.groups.length ||
+      !local.groups.every((group, i) => sameGroupMembers(group, layout.groups[i])))) {
+    throw new Error("Invalid saved desk group members");
+  }
+  return layout;
 }
 
 function readSeatData(floor = state.floor) {
@@ -146,7 +242,7 @@ function refreshSeatData() {
 async function updateSeatData(update) {
   const floor = state.floor;
   if (!seatSync.canEdit) return { error: "상단에서 편집 비밀번호를 입력해 주세요." };
-  if (seatSync.status !== "ready") return { error: "공유 저장에 연결되면 다시 저장하세요." };
+  if (seatSync.status !== "ready") return { error: "공유 저장에 연결되면 다시 저장하세요.", retryable: true };
   try {
     const result = await seatSync.store.updateCloudFloor(floor, (saved, revision) => {
       const layout = saved ? validateSeatData(saved, floor) : emptySeatData();
@@ -554,7 +650,8 @@ function pickSeatLocation(point, pointerType) {
   const { id: spotId, x, y } = spot;
   const keepZone = Boolean(previous?.id || previous?.keepZone);
   const zone = keepZone ? previous.zone : spot.zone;
-  selectDraft({ id: previous?.id ?? null, spotId, x, y, zone, keepZone }, previous ? ui.register.value : "", pointerType);
+  selectDraft({ id: previous?.id ?? null, original: previous?.original, pickedSpot: true, spotId, x, y, zone, keepZone },
+    previous ? ui.register.value : "", pointerType);
 }
 
 function editSeat(seat) {
@@ -568,7 +665,7 @@ function editSeat(seat) {
     renderPins();
     return;
   }
-  selectDraft({ ...seat }, seat.code.slice(seat.zone.length), "list");
+  selectDraft({ ...seat, original: { ...seat } }, seat.code.slice(seat.zone.length), "list");
 }
 
 function closeDraft(message = "") {
@@ -841,6 +938,9 @@ function storeSeatNumber(layout, draft, code, zone, id) {
   const { seats } = layout;
   const index = seats.findIndex(seat => seat.id === draft.id);
   if (draft.id && index === -1) return { error: "이미 삭제된 좌석입니다. 새 위치를 선택해 등록하세요." };
+  if (draft.id && (!sameSeatRecord(seats[index], draft.original) || seats.filter(seat => seat.id === draft.id).length !== 1)) {
+    return { error: "편집 중 이 좌석 정보가 바뀌었습니다. 목록에서 다시 선택해 주세요." };
+  }
   const key = codeKey(code);
   if (seats.some(seat => seat.id !== draft.id && codeKey(seat.code) === key)) {
     return { error: "이미 등록된 좌석 번호입니다." };
@@ -851,13 +951,13 @@ function storeSeatNumber(layout, draft, code, zone, id) {
   if (spotId && !point) {
     return { error: "이 좌석 점이 삭제되었습니다. 다른 좌석 점을 선택하세요." };
   }
-  if (!draft.id && point && (point.x !== x || point.y !== y)) {
+  if ((!draft.id || draft.pickedSpot) && point && !sameSeatCoordinates(point, draft)) {
     return { error: "좌석 점의 위치가 바뀌었습니다. 도면에서 다시 선택해 주세요." };
   }
   if (spotId && seats.some(seat => seat.id !== draft.id && claimedSpotId(seat, points) === spotId)) {
     return { error: "이 좌석 점은 이미 등록되어 있습니다. 다른 좌석 점을 선택하세요." };
   }
-  const seat = { id, code, zone, x, y, spotId };
+  const seat = { id, code, zone, x: point?.x ?? x, y: point?.y ?? y, spotId };
   if (index === -1) seats.push(seat);
   else seats[index] = seat;
 }
@@ -908,13 +1008,17 @@ ui.cancelDelete.addEventListener("click", () => {
   ui.showDelete.focus();
 });
 ui.deleteSeat.addEventListener("click", async () => {
-  const id = state.draft?.id;
+  const { id, original } = state.draft ?? {};
   const spot = removableSpot(state.draft);
   if ((!id && !spot) || state.busy || !state.confirming) return;
   setBusy(true);
   try {
     const result = await updateSeatData(layout => {
       if (id) {
+        const current = layout.seats.filter(seat => seat.id === id);
+        if (current.length !== 1 || !sameSeatRecord(current[0], original)) {
+          return { error: "삭제하려던 좌석이 바뀌었습니다. 목록에서 다시 선택해 주세요." };
+        }
         layout.seats = layout.seats.filter(seat => seat.id !== id);
         return;
       }

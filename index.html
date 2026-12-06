@@ -7,22 +7,22 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 찾기 v2</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=touch-edge-1">
+  <link rel="stylesheet" href="styles.css?v=seat-safe-1">
   <script defer src="workstations.js?v=desk-edit-2"></script>
-  <script defer src="desk-placement.js?v=touch-edge-1"></script>
+  <script defer src="desk-placement.js?v=seat-safe-1"></script>
   <script defer src="floor-objects.js?v=desk-edit-2"></script>
   <script defer src="floor-layouts.js?v=aligned-worktops"></script>
   <script defer src="floor-plan.js"></script>
   <script defer src="seat-spots.js"></script>
   <script defer src="assets/floor-chairs.js"></script>
   <script defer src="assets/floor-worktops.js"></script>
-  <script defer src="map-view.js?v=touch-edge-1"></script>
+  <script defer src="map-view.js?v=seat-safe-1"></script>
   <script defer src="desk-groups.js?v=desk-mirror-1"></script>
-  <script defer src="layout-editor.js?v=touch-edge-1"></script>
-  <script defer src="seat-sync.js?v=2"></script>
+  <script defer src="layout-editor.js?v=seat-safe-1"></script>
+  <script defer src="seat-sync.js?v=seat-safe-1"></script>
   <script defer src="batch-entry.js"></script>
-  <script defer src="photo-review.js"></script>
-  <script defer src="app.js?v=live-seat-input"></script>
+  <script defer src="photo-review.js?v=seat-safe-1"></script>
+  <script defer src="app.js?v=seat-safe-1"></script>
 </head>
 <body data-mode="find">
   <header class="site-header">
@@ -38,7 +38,7 @@
       <h1 class="toolbar-title" id="register-page-title" hidden>좌석 편집</h1>
       <div class="header-actions">
         <button type="button" class="header-action" id="editor-open" aria-haspopup="dialog" hidden>편집 비밀번호</button>
-        <button type="button" class="header-action" id="sync-open" aria-haspopup="dialog" hidden>데이터 이전</button>
+        <button type="button" class="header-action" id="sync-open" aria-haspopup="dialog" hidden>백업·이전</button>
         <button type="button" class="header-action" id="switch-mode" aria-label="좌석 편집" title="좌석 편집">
           <span class="icon icon-menu" aria-hidden="true"></span><span id="switch-mode-label">편집</span>
         </button>
@@ -247,12 +247,22 @@
       </div>
     </form>
   </dialog>
+  <dialog class="sync-dialog" id="undo-dialog" aria-labelledby="undo-title" aria-describedby="undo-impact">
+    <div class="sync-heading"><h2 id="undo-title">좌석 번호 변경 확인</h2></div>
+    <p id="undo-impact"></p>
+    <p id="undo-codes" tabindex="0" aria-label="영향받는 좌석 번호"></p>
+    <form method="dialog" class="form-actions">
+      <button class="button button-outline" value="cancel" autofocus>취소</button>
+      <button class="button button-danger" value="undo">확인 후 되돌리기</button>
+    </form>
+  </dialog>
   <dialog class="sync-dialog" id="sync-dialog" aria-labelledby="sync-title">
     <div class="sync-heading">
-      <h2 id="sync-title">데이터 이전</h2>
+      <h2 id="sync-title">백업·이전</h2>
       <button type="button" class="icon-button" id="sync-close" aria-label="닫기"><span class="icon icon-close" aria-hidden="true"></span></button>
     </div>
     <p class="field-message" id="sync-connection" role="status" hidden></p>
+    <button type="button" class="button button-outline" id="sync-backup" disabled>전체 층 백업 저장</button>
     <div class="sync-import" id="sync-import-panel" hidden>
       <p class="field-message" id="sync-import-summary"></p>
       <p class="field-message">옮긴 자료는 자리 찾기 사이트에서 누구나 조회할 수 있습니다.</p>

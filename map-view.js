@@ -59,12 +59,13 @@ class MapView {
     this.requestDraw();
   }
 
-  setFloorParts(parts, selection, preview, rotationPart, seam) {
+  setFloorParts(parts, selection, preview, rotationPart, seam, availableEdges = null) {
     this.parts = parts;
     this.partSelection = selection;
     this.partPreview = preview;
     this.rotationPart = rotationPart;
     this.seam = seam;
+    this.availableEdges = availableEdges;
     if (!rotationPart) this.rotationHandle.hidden = true;
     this.requestDraw();
   }
@@ -172,7 +173,9 @@ class MapView {
       this.zoomAt(Math.exp(-pixels * 0.0016), this.screenPoint(event));
     }, { passive: false });
 
+    let touchPick = null;
     this.canvas.addEventListener("pointerdown", event => {
+      touchPick = null;
       if (event.button !== 0) return;
       const point = this.screenPoint(event);
       if (this.pointers.size === 0) {
@@ -260,11 +263,22 @@ class MapView {
           return;
         }
       }
-      if (event.type === "pointerup" && !this.moved) this.pick(this.toFloor(this.screenPoint(event)), event.pointerType);
+      if (event.type === "pointerup" && !this.moved) {
+        const point = this.toFloor(this.screenPoint(event));
+        // Opening the form on touchend can send the following native click to a form button.
+        if (event.pointerType === "touch") touchPick = point;
+        else this.pick(point, event.pointerType);
+      }
     };
     for (const eventName of ["pointerup", "pointercancel", "lostpointercapture"]) {
       this.canvas.addEventListener(eventName, finishPointer);
     }
+    this.canvas.addEventListener("click", () => {
+      if (!touchPick) return;
+      const point = touchPick;
+      touchPick = null;
+      this.pick(point, "touch");
+    });
 
     this.canvas.addEventListener("keydown", event => {
       const step = event.shiftKey ? 8 : 64;
@@ -411,6 +425,47 @@ class MapView {
     });
   }
 
+  drawWorkstationEdges(ratio, width, height, scaleX, scale) {
+    const { ctx, center, plan } = this;
+    const frame = plan.frame;
+    const left = width / 2 + (frame.x - center.x) * scaleX, top = height / 2 + (frame.y - center.y) * scale;
+    const sx = frame.width * scaleX / boardSize, sy = frame.height * scale / boardSize;
+    const line = ([a, b]) => {
+      ctx.moveTo(left + a.x * sx, top + a.y * sy);
+      ctx.lineTo(left + b.x * sx, top + b.y * sy);
+    };
+    const stroke = (color, pixels) => {
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = pixels + 2;
+      ctx.stroke();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = pixels;
+      ctx.stroke();
+    };
+    ctx.save();
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    for (const { seam } of this.availableEdges) {
+      if (seam !== this.seam) line(seam);
+    }
+    stroke("#007568", 3);
+    if (this.seam) {
+      ctx.beginPath();
+      line(this.seam);
+      stroke("#174fc5", 4);
+      for (const p of this.seam) {
+        ctx.beginPath();
+        ctx.arc(left + p.x * sx, top + p.y * sy, 2.75, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 1.75;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   draw() {
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const width = this.width;
@@ -439,7 +494,7 @@ class MapView {
         w: (tag.width + 4) / boardScaleX, h: (tag.height + 4) / this.boardScale });
     }
     this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview, labels, reserved);
-    if (this.seam) {
+    if (this.seam && !this.availableEdges) {
       const [a, b] = this.seam.map(point => this.plan.fromBoard(point));
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
@@ -451,6 +506,7 @@ class MapView {
     if (this.landmarkArea) this.plan.drawLandmarkArea(ctx, this.landmarkArea);
     this.drawSeatTargets();
     ctx.restore();
+    if (this.availableEdges) this.drawWorkstationEdges(ratio, width, height, scaleX, scale);
     this.drawSelectionRegion(ratio);
     this.drawRotationHandle(ratio);
     if (this.photoReference) {

@@ -71,7 +71,7 @@ function fitChosenEdge(items, edit, scene, validate, flipped, allowReframe = tru
   return snapWorkstationToEdge(items, targetId, point, scene, validate, choice, flipped, allowReframe);
 }
 
-function layoutPlacement(edit, point, selection, layout) {
+function layoutPlacementItems(edit, point, selection, layout) {
   const board = mapView.plan.toBoard(point);
   let items;
   if (edit.action === "add") {
@@ -92,6 +92,11 @@ function layoutPlacement(edit, point, selection, layout) {
       ...item, object: { ...item.object, x: item.object.x + dx, y: item.object.y + dy }
     }));
   }
+  return items;
+}
+
+function layoutPlacement(edit, point, selection, layout) {
+  const items = layoutPlacementItems(edit, point, selection, layout);
   const scene = deskPlacementScene(layout, items);
   const validate = candidate => layoutPlacementError(candidate, layout, scene);
   if (edit.edgeFit) return fitChosenEdge(items, edit, scene, validate, edit.flipped);
@@ -149,6 +154,74 @@ function propertyPlacement(layout, selection, changes, edit) {
   return { ...placed, error: placed.seam ? "" : validate(placed.items) };
 }
 
+// The same candidate validation is used for the guides, preview and final placement.
+// Yield after every joint so a dense floor cannot hold up a tap, pan or pinch.
+function* checkWorkstationEdges(edit, changes) {
+  const selection = selectedLayoutItems();
+  const items = changes ? workstationPropertyItems(state, selection, changes) :
+    layoutPlacementItems(edit, edit.point ?? mapView.center, selection, state);
+  const anchor = items.find(item => item.object.shape === "joined-workstation");
+  if (!anchor) return;
+  const scene = deskPlacementScene(state, items);
+  const validate = candidate => layoutPlacementError(candidate, state, scene);
+  const flipped = changes ? (edit.properties.flipped === undefined ? undefined : false) : edit.flipped;
+  const allowReframe = !changes || changes.width === undefined && changes.height === undefined;
+  const center = mapView.plan.toBoard(mapView.center);
+  const distance = desk => Math.hypot(desk.x - center.x, desk.y - center.y);
+  const targets = scene.parts.filter(part => part.shape === "joined-workstation").sort((a, b) => distance(a) - distance(b));
+  for (const target of targets) {
+    for (const [index, seam] of deskGeometry(target).joints.entries()) {
+      const { choices } = workstationJointOptions(items, anchor, target, index, validate, flipped, allowReframe, true);
+      yield choices.length ? { targetId: target.id, seam } : null;
+    }
+  }
+}
+
+let workstationEdgeGuides = null;
+
+function invalidEdgeDimensions(edit) {
+  return edit?.edgeFit && edit.properties && (!layoutUI.width.validity.valid || !layoutUI.height.validity.valid);
+}
+
+function availableWorkstationEdges(edit) {
+  if (!edit?.edgeFit || invalidEdgeDimensions(edit)) {
+    workstationEdgeGuides = null;
+    return edit?.edgeFit ? [] : null;
+  }
+  const changes = edit.properties ? layoutPropertyChanges(edit.properties) : null;
+  const key = [edit, edit.selected, edit.action, edit.newSpotId, edit.point, edit.flipped, edit.heading,
+    edit.properties?.flipped, JSON.stringify(changes), mapView.plan, activeFloorParts(), state.customSpots,
+    state.removedSpotIds, state.seats];
+  if (workstationEdgeGuides && key.every((item, i) => workstationEdgeGuides.key[i] === item)) return workstationEdgeGuides.edges;
+  const job = { key, edges: [], pending: true };
+  workstationEdgeGuides = job;
+  const checks = checkWorkstationEdges(edit, changes);
+  let painted = 0, lastPaint = -Infinity;
+  function checkFrame() {
+    if (workstationEdgeGuides !== job || state.layoutEdit !== edit || !edit.edgeFit) return;
+    const until = performance.now() + 5;
+    do {
+      const { value, done } = checks.next();
+      if (done) {
+        job.pending = false;
+        renderLayoutDrawing();
+        return;
+      }
+      if (value) job.edges.push(value);
+    } while (performance.now() < until);
+    // Repainting all furniture for each discovered edge is expensive on touch devices.
+    if (painted < job.edges.length && performance.now() - lastPaint >= 100) {
+      if (!painted) renderLayoutDrawing();
+      else mapView.requestDraw();
+      painted = job.edges.length;
+      lastPaint = performance.now();
+    }
+    requestAnimationFrame(checkFrame);
+  }
+  requestAnimationFrame(checkFrame);
+  return job.edges;
+}
+
 function visibleLayoutPlacement() {
   const edit = state.layoutEdit;
   if (!edit) return null;
@@ -164,6 +237,10 @@ function visibleLayoutPlacement() {
   if (edit.properties) {
     const selection = selectedLayoutItems();
     if (selection.length !== 1) return null;
+    if (invalidEdgeDimensions(edit)) {
+      const items = withWorkstationSeats(state, selection);
+      return { ...previewLayoutItems(items), error: "가로와 세로를 입력 범위에 맞는 값으로 고쳐 주세요." };
+    }
     const placed = propertyPlacement(state, selection, layoutPropertyChanges(edit.properties), edit);
     return { ...previewLayoutItems(placed.items, placed.items[0].object), ...placed };
   }
@@ -189,8 +266,9 @@ function layoutPainting(placement) {
 
 function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
   const { parts, selection, rotationPart, seam } = layoutPainting(placement);
-  mapView.setFloorParts(parts, selection, [], rotationPart, seam);
   const edit = state.layoutEdit;
+  const availableEdges = availableWorkstationEdges(edit);
+  mapView.setFloorParts(parts, selection, [], rotationPart, seam, availableEdges);
   if (!edit || edit.dragging) return;
   const placing = edit.action === "move" || edit.action === "add";
   const edgeFit = edit.edgeFit;
@@ -210,7 +288,9 @@ function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
   const desk = placing && (edit.adding === "desk" && edit.action === "add" || placement?.items.some(i => i.object.shape === "joined-workstation"));
   const dragHint = !edit.action && !edit.properties && edit.selected.some(ref => ref.kind === "desk");
   const snappedMessage = placement?.mirrored || edit.properties?.flipped ? "좌우 반전 · 모서리 맞춤" : "모서리 맞춤";
-  const edgeMessage = edgeFit && (!edgeFit.targetId ? "붙일 기존 책상의 모서리를 눌러 주세요." :
+  const edgeHint = availableEdges?.length ? "붙일 책상의 청록색 모서리를 눌러 주세요." :
+    workstationEdgeGuides?.pending ? "연결 가능한 모서리를 확인하고 있습니다." : "현재 배치에서 연결 가능한 모서리가 없습니다.";
+  const edgeMessage = edgeFit && !invalidEdgeDimensions(edit) && (!edgeFit.targetId ? edgeHint :
     placement?.choices > 1 ? `모서리 맞춤 · 방향 ${edgeFit.choice % placement.choices + 1}/${placement.choices}` : "");
   const addHint = desk && edit.action === "add" && edit.point;
   const message = edgeMessage || placement?.error || (seam ? snappedMessage : addHint ? "↻를 끌어 돌리거나 모서리 맞춤으로 붙일 곳을 고르세요." :
@@ -682,14 +762,41 @@ async function saveLayoutChange(action, properties) {
       if (["add", "move", "rotate-group", "resize"].includes(action) && pending.baseRevision !== revision) {
         return { error: "도면이 변경되었습니다. 새 배치를 확인한 뒤 다시 놓아 주세요." };
       }
-      return updateLayoutObjects(layout, pending, action, properties);
+      // A furniture edit may reposition a registration, but only a reviewed removal may drop one.
+      if (action === "remove") return updateLayoutObjects(layout, pending, action, properties);
+      const oldPoints = allSeatSpots(layout);
+      const oldById = new Map(oldPoints.map(spot => [spot.id, spot]));
+      const before = layout.seats.map(seat => {
+        const linkedId = claimedSpotId(seat, oldPoints);
+        const chair = oldById.get(linkedId);
+        return { seat: { ...seat }, linkedId, chair: chair && { x: chair.x, y: chair.y } };
+      });
+      const result = updateLayoutObjects(layout, pending, action, properties);
+      if (result.error) return result;
+      const after = new Map(layout.seats.map(seat => [seat.id, seat]));
+      const newPoints = allSeatSpots(layout);
+      const newById = new Map(newPoints.map(spot => [spot.id, spot]));
+      const intact = before.length === layout.seats.length && after.size === before.length && before.every(({ seat, linkedId, chair }) => {
+        const next = after.get(seat.id);
+        if (!next || next.code !== seat.code || next.zone !== seat.zone || next.areaId !== seat.areaId ||
+            (seat.spotId && seat.spotId !== next.spotId)) return false;
+        const nextId = claimedSpotId(next, newPoints);
+        if (nextId !== linkedId && (linkedId || !next.spotId)) return false;
+        const nextChair = newById.get(nextId);
+        if (nextId === linkedId && next.x === seat.x && next.y === seat.y &&
+            ((!chair && !nextChair) || sameSeatCoordinates(chair, nextChair))) return true;
+        return sameSeatCoordinates(next, nextChair);
+      });
+      return intact ? result : { error: "책상 편집으로 등록 번호나 좌석 연결이 바뀌어 저장하지 않았습니다." };
     });
     if (result.error) {
       failed = true;
       message = result.error;
-      refreshSeatData();
-      const selected = selectedLayoutItems().map(item => item.ref);
-      Object.assign(edit, { selected, action: null, point: null, hoverPoint: null, properties: false });
+      if (!result.retryable) {
+        refreshSeatData();
+        const selected = selectedLayoutItems().map(item => item.ref);
+        Object.assign(edit, { selected, action: null, point: null, hoverPoint: null, properties: false });
+      }
     } else {
       Object.assign(edit, { selected: result.selected, action: null, point: null, hoverPoint: null, properties: false });
       message = {

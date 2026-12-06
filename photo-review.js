@@ -193,13 +193,6 @@ async function savePhotoRequest() {
   }
 }
 
-function preservesSeatNumbers(original, revised) {
-  const seats = new Map(original.seats.map(seat => [seat.id, seat]));
-  return revised.seats.length === original.seats.length &&
-    new Set(revised.seats.map(seat => seat.id)).size === revised.seats.length &&
-    revised.seats.every(seat => seats.get(seat.id)?.code === seat.code && seats.get(seat.id)?.zone === seat.zone);
-}
-
 async function readPhotoProposal(event) {
   const [file] = event.target.files;
   event.target.value = "";
@@ -222,8 +215,9 @@ async function readPhotoProposal(event) {
       return;
     }
     const layout = validateSeatData({ groups: state.groups, ...data.layout }, floor);
-    if (!preservesSeatNumbers(state, layout)) {
-      showPhotoReview("등록된 좌석 번호가 바뀐 시안입니다. 번호를 유지한 시안을 사용해 주세요.", "error");
+    const error = retainedSeatError(state, layout, floor);
+    if (error) {
+      showPhotoReview(`${error} 시안을 확인해 주세요.`, "error");
       return;
     }
     Object.assign(photo, { proposal: { baseRevision: data.baseRevision, layout }, showDraft: true, phase: null });
@@ -239,9 +233,11 @@ async function applyPhotoProposal() {
   setBusy(true);
   try {
     const result = await updateSeatData((layout, revision) => {
-      if (proposal.baseRevision !== revision || !preservesSeatNumbers(layout, proposal.layout)) {
+      if (proposal.baseRevision !== revision) {
         return { error: "도면이 바뀌었습니다. 최신 도면을 기준으로 시안을 다시 확인해 주세요." };
       }
+      const error = retainedSeatError(layout, proposal.layout, state.floor);
+      if (error) return { error };
       Object.assign(layout, proposal.layout);
     });
     if (result.error) {

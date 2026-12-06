@@ -6,6 +6,7 @@ import {
   collection, doc, getFirestore, onSnapshot, runTransaction, setDoc
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
+import { planFloorUndo } from "./floor-history.js?v=seat-safe-1";
 
 const persistence = [indexedDBLocalPersistence, browserLocalPersistence];
 const app = initializeApp(firebaseConfig, "seat-finder-v2");
@@ -76,22 +77,15 @@ export function updateCloudFloor(floor, update, importIds = []) {
   });
 }
 
-export function undoCloudFloor(floor, revision, emptyLayout) {
+export function undoCloudFloor(floor, revision, emptyLayout, confirmed = false) {
   const reference = doc(sharedFloors, floor);
   const undo = doc(floorUndo, floor);
   return runTransaction(database, async transaction => {
     const [current, previous] = await Promise.all([transaction.get(reference), transaction.get(undo)]);
-    const snapshot = previous.data();
-    if (current.data()?.revision !== revision || snapshot?.revision !== revision) {
-      return { error: "이 층의 편집 내용이 바뀌었습니다. 도면을 확인한 뒤 다시 시도하세요." };
-    }
-    const record = {
-      layout: snapshot.layout ?? JSON.stringify(emptyLayout),
-      imports: snapshot.imports,
-      revision: revision + 1
-    };
-    transaction.set(reference, record);
+    const result = planFloorUndo(current.data(), previous.data(), revision, emptyLayout, confirmed);
+    if (!result.record) return result;
+    transaction.set(reference, result.record);
     transaction.delete(undo);
-    return { record };
+    return result;
   });
 }

@@ -1,5 +1,5 @@
 const syncUI = Object.fromEntries([
-  "open", "dialog", "close", "import-panel", "import-summary", "import", "connection", "message", "undo"
+  "open", "dialog", "close", "backup", "import-panel", "import-summary", "import", "connection", "message", "undo"
 ].map(name => [name, document.getElementById(`sync-${name}`)]));
 const editorUI = Object.fromEntries([
   "open", "dialog", "close", "connection", "form", "password", "submit", "message"
@@ -26,14 +26,20 @@ function seatDataToImport() {
 }
 
 function hasSavedLayout(layout) {
-  return Boolean(layout.seats.length || layout.customSpots.length || layout.removedSpotIds.length || layout.objects !== null);
+  return Boolean(layout.seats.length || layout.customSpots.length || layout.removedSpotIds.length || layout.objects !== null || layout.groups?.length);
 }
 
-async function layoutReceipt(layout) {
-  const { seats, customSpots, removedSpotIds, objects } = layout;
-  const bytes = new TextEncoder().encode(JSON.stringify({ seats, customSpots, removedSpotIds, objects }));
+async function sha256Text(value) {
+  const bytes = new TextEncoder().encode(value);
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, "0")).join("");
+}
+
+function layoutReceipt({ seats, customSpots, removedSpotIds, objects, groups }) {
+  // Keep receipts compatible with earlier imports, which had no groups.
+  const data = { seats, customSpots, removedSpotIds, objects };
+  if (groups?.length) data.groups = groups;
+  return sha256Text(JSON.stringify(data));
 }
 
 async function scanLegacySeatData() {
@@ -69,6 +75,7 @@ function renderSeatSync() {
   syncUI["import-summary"].textContent = pending.map(({ floor, layout, label }) =>
     `${floor}층 ${layout.seats.length ? `${layout.seats.length}석` : "편집 도면"} · ${label}`).join(", ");
   syncUI.import.disabled = busy || state.busy || status !== "ready";
+  syncUI.backup.disabled = !canEdit || busy || state.busy || status !== "ready";
 
   let connection = "";
   if (!legacy) connection = "이전할 자료를 확인하는 중입니다.";
@@ -92,16 +99,30 @@ function renderFloorUndo() {
     currentUndoRevision() === null;
 }
 
-async function undoFloorChange() {
-  if (syncUI.undo.disabled) return;
-  const floor = state.floor;
-  const revision = currentUndoRevision();
-  if (revision === null) return;
+async function undoFloorChange(confirmation) {
+  const floor = state.floor, revision = currentUndoRevision();
+  if (confirmation && (confirmation.floor !== floor || confirmation.revision !== revision)) {
+    showMessage(ui.spotMessage, "확인하는 동안 도면이 바뀌었습니다. 최신 변경을 다시 확인해 주세요.", "error");
+    return;
+  }
+  if (syncUI.undo.disabled || revision === null) return;
   setBusy(true);
   try {
-    const result = await seatSync.store.undoCloudFloor(floor, revision, emptySeatData());
+    const result = await seatSync.store.undoCloudFloor(floor, revision, emptySeatData(), Boolean(confirmation));
     if (result.error) {
       showMessage(ui.spotMessage, result.error, "error");
+      return;
+    }
+    if (result.affected) {
+      const dialog = document.getElementById("undo-dialog");
+      document.getElementById("undo-impact").textContent =
+        `${floor}층에서 되돌리면 등록 번호 ${result.affected.length}개가 바뀝니다.`;
+      document.getElementById("undo-codes").textContent = result.affected.join(", ");
+      dialog.returnValue = "";
+      dialog.addEventListener("close", () => {
+        if (dialog.returnValue === "undo") void undoFloorChange({ floor, revision });
+      }, { once: true });
+      dialog.showModal();
       return;
     }
     acceptSharedFloor(floor, result.record);
@@ -114,6 +135,43 @@ async function undoFloorChange() {
     showMessage(ui.spotMessage, "변경을 되돌릴 수 없습니다. 공유 저장 연결을 확인해 주세요.", "error");
   } finally {
     setBusy(false);
+  }
+}
+
+async function downloadFloorBackup() {
+  if (syncUI.backup.disabled) return;
+  const exportedAt = new Date();
+  // Capture every floor from the same in-memory snapshot before hashing or yielding.
+  const rows = [...floors.keys()].sort(codeOrder.compare).map(floor => {
+    const saved = seatSync.records.get(floor);
+    const record = saved ? { layout: saved.layout, revision: saved.revision, imports: [...(saved.imports ?? [])] } : null;
+    return { floor, record };
+  });
+  seatSync.busy = true;
+  renderSeatSync();
+  try {
+    const entries = await Promise.all(rows.map(async ({ floor, record }) => {
+      if (!record) return { floor, seatCount: 0, sha256: null, record: null };
+      const layout = JSON.parse(record.layout);
+      const sha256 = await sha256Text(record.layout);
+      return { floor, seatCount: layout.seats.length, sha256, record };
+    }));
+    const data = { format: "seat-finder-v2-backup", version: 1, exportedAt: exportedAt.toISOString(), floors: entries };
+    const file = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(file);
+    link.download = `seat-finder-${exportedAt.toISOString().replace(/[:.]/g, "-")}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    const seats = entries.reduce((total, entry) => total + entry.seatCount, 0);
+    showMessage(syncUI.message, `전체 도면과 등록 좌석 ${seats}석의 백업 파일을 내려받습니다.`, "success");
+  } catch {
+    showMessage(syncUI.message, "전체 층 백업을 만들 수 없습니다. 공유 도면을 다시 불러온 뒤 시도해 주세요.", "error");
+  } finally {
+    seatSync.busy = false;
+    renderSeatSync();
   }
 }
 
@@ -232,8 +290,26 @@ function sameSavedPosition(a, b) {
   return a.x === b.x && a.y === b.y && a.zone === b.zone && a.areaId === b.areaId;
 }
 
+function sameGroupMembers(a, b) {
+  return ["parts", "spots"].every(key => a[key].length === b[key].length && a[key].every(id => b[key].includes(id)));
+}
+
 function mergeLegacySeatData(floor, local, saved) {
-  if (!saved) return { layout: local };
+  const rosterError = seatRosterError(local.seats);
+  if (rosterError) return { error: `${floor}층: ${rosterError}` };
+  if (!saved) {
+    const spots = new Map(allSeatSpots(local, floor).map(spot => [spot.id, spot]));
+    const seats = local.seats.map(seat => {
+      const point = spots.get(seat.spotId);
+      return point && !seat.areaId && !sameSeatCoordinates(point, seat) ? { ...seat, x: point.x, y: point.y } : seat;
+    });
+    const layout = { ...local, seats };
+    const defaults = seatLinks(emptySeatData(), floor).issues;
+    for (const [key, error] of seatLinks(layout, floor, new Set()).issues) {
+      if (!defaults.has(key)) return { error: `${floor}층: ${error}` };
+    }
+    return { layout };
+  }
   const remote = validateSeatData(saved, floor);
   const conflict = { error: `${floor}층에 겹치는 좌석 번호나 도면 편집이 있습니다.` };
   if (local.objects !== null && remote.objects !== null &&
@@ -255,30 +331,43 @@ function mergeLegacySeatData(floor, local, saved) {
     customSpots: [...customSpots.values()],
     removedSpotIds: [...new Set([...remote.removedSpotIds, ...local.removedSpotIds])],
     objects: remote.objects ?? local.objects,
-    groups: remote.groups
+    groups: [...remote.groups]
   };
+  for (const group of local.groups ?? []) {
+    const existing = layout.groups.find(other => other.id === group.id);
+    if (existing && !sameGroupMembers(existing, group)) return { error: `${floor}층 책상 묶음의 구성이 서로 다릅니다.` };
+    if (!existing) layout.groups.push(group);
+  }
+  const normalized = normalizeDeskGroups(layout.groups, layout, floor);
+  if (normalized.length !== layout.groups.length || !normalized.every((group, i) => sameGroupMembers(group, layout.groups[i]))) {
+    return { error: `${floor}층 책상 묶음의 구성원이 겹치거나 삭제되어 자료를 합칠 수 없습니다.` };
+  }
+
   const points = allSeatSpots(layout, floor);
-  const ids = new Set(points.map(spot => spot.id));
-  const originalIds = new Set([...allSeatSpots(local, floor), ...allSeatSpots(remote, floor)].map(spot => spot.id));
-  if ([...remote.seats, ...local.seats].some(seat => originalIds.has(seat.spotId) && !ids.has(seat.spotId))) return conflict;
+  const localPoints = allSeatSpots(local, floor);
+  const mergedSpots = new Map(points.map(spot => [spot.id, spot]));
 
   const byCode = new Map(remote.seats.map(seat => [codeKey(seat.code), seat]));
-  const byId = new Set(remote.seats.map(seat => seat.id));
-  const occupied = new Set(remote.seats.map(seat => claimedSpotId(seat, points)).filter(Boolean));
+  const byId = new Map(remote.seats.map(seat => [seat.id, seat]));
   for (const seat of local.seats) {
     const key = codeKey(seat.code);
+    const spotId = claimedSpotId(seat, localPoints);
     const existing = byCode.get(key);
+    if (byId.has(seat.id) && byId.get(seat.id) !== existing) return conflict;
     if (existing) {
-      if (!sameSavedPosition(existing, seat)) return conflict;
+      if (existing.areaId !== seat.areaId || existing.zone !== seat.zone ||
+          claimedSpotId(existing, points) !== spotId || (!spotId && !sameSavedPosition(existing, seat))) return conflict;
       continue;
     }
-    const spotId = claimedSpotId(seat, points);
-    if (byId.has(seat.id) || occupied.has(spotId)) return conflict;
-    byId.add(seat.id);
-    byCode.set(key, seat);
-    if (spotId) occupied.add(spotId);
-    layout.seats.push(seat);
+    const point = mergedSpots.get(spotId);
+    if (spotId && !point) return { error: `${floor}층 ${seat.code} 번호에 연결된 좌석 점이 삭제되었습니다.` };
+    if (!spotId && claimedSpotId(seat, points)) return { error: `${floor}층 ${seat.code} 번호가 다른 좌석 점과 겹칩니다.` };
+    const keepLegacyClick = !seat.spotId && claimedSpotId(seat, points) === spotId &&
+      sameSeatCoordinates(localPoints.find(spot => spot.id === spotId), point);
+    layout.seats.push(point && !keepLegacyClick ? { ...seat, spotId, x: point.x, y: point.y } : seat);
   }
+  const linkError = retainedSeatError(remote, layout, floor, true);
+  if (linkError) return { error: `${floor}층: ${linkError}` };
   layout.seats.sort((a, b) => codeOrder.compare(a.code, b.code));
   return { layout };
 }
@@ -322,7 +411,8 @@ async function startSeatSync() {
   syncUI.open.addEventListener("click", () => openSeatSync());
   syncUI.close.addEventListener("click", () => syncUI.dialog.close());
   syncUI.import.addEventListener("click", importLegacySeatData);
-  syncUI.undo.addEventListener("click", undoFloorChange);
+  syncUI.backup.addEventListener("click", downloadFloorBackup);
+  syncUI.undo.addEventListener("click", () => void undoFloorChange());
   editorUI.open.addEventListener("click", () => editorUI.dialog.showModal());
   editorUI.close.addEventListener("click", () => editorUI.dialog.close());
   editorUI.dialog.addEventListener("close", () => {
@@ -339,7 +429,7 @@ async function startSeatSync() {
   const editKey = takeEditorKeyFromAddress();
   renderSeatSync();
   try {
-    seatSync.store = await import("./cloud-store.js?v=2");
+    seatSync.store = await import("./cloud-store.js?v=seat-safe-1");
     seatSync.store.watchLayouts(receiveSeatSync);
     seatSync.store.watchEditor(setSeatEditor);
   } catch {
