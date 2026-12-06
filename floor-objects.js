@@ -357,6 +357,8 @@ function isLayoutPart(object) {
     [object.x, object.y, object.width, object.height, object.rotation].every(Number.isFinite) &&
     object.width > 0 && object.width <= boardSize && object.height > 0 && object.height <= boardSize &&
     (object.worktopShear === undefined || (Number.isFinite(object.worktopShear) && Math.abs(object.worktopShear) <= 1)) &&
+    (object.endSpan === undefined || object.endSpan === 1 || object.endSpan === 2) &&
+    (object.endDivider === undefined || (Number.isFinite(object.endDivider) && object.endDivider > 0 && object.endDivider < 1)) &&
     (object.monitorPose === undefined || (Array.isArray(object.monitorPose) && object.monitorPose.length === 3 &&
       object.monitorPose.every(Number.isFinite))) &&
     (object.spotId === undefined || typeof object.spotId === "string") &&

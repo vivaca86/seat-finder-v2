@@ -77,11 +77,15 @@ function removeDeskGroups(layout, selection) {
   return { selected: [] };
 }
 
-function joinWorkstationGroup(layout, partId, mateId) {
+function joinWorkstationGroup(layout, partId, mateId, mateIds = []) {
   const parts = activeFloorParts(layout);
   const part = parts.find(item => item.id === partId);
   const mate = mateId && parts.find(part => part.id === mateId);
-  const group = mate && layout.groups.find(group => group.parts.includes(mate.id));
+  const other = part.kind === "cabinet" && mate && mateIds.length > 1 &&
+    parts.find(item => item.kind === "desk" && item.id !== mateId && mateIds.includes(item.id));
+  const clickedGroup = mate && layout.groups.find(group => group.parts.includes(mate.id));
+  const otherGroup = other ? layout.groups.find(group => group.parts.includes(other.id)) : undefined;
+  const group = clickedGroup ?? otherGroup;
   for (const previous of layout.groups) {
     if (previous === group) continue;
     previous.parts = previous.parts.filter(id => id !== part.id);
@@ -89,10 +93,17 @@ function joinWorkstationGroup(layout, partId, mateId) {
   }
   if (!mate) return;
   const joined = group ?? { id: `manual-bank-${crypto.randomUUID()}`, parts: [], spots: [] };
-  joined.parts = [...new Set([...joined.parts, mate.id, part.id])];
-  if (!group || part.kind === "desk") {
+  // A spanning end panel may extend a bank, but it never merges two existing banks.
+  const mates = other && (!otherGroup || otherGroup === group) ? [mate, other] : [mate];
+  const addedDesks = mates.filter(desk => !joined.parts.includes(desk.id));
+  joined.parts = [...new Set([...joined.parts, ...mates.map(desk => desk.id), part.id])];
+  if (part.kind === "desk" || addedDesks.length) {
     const active = new Set(allSeatSpots(layout).map(s => s.id));
-    joined.spots = [...new Set([...joined.spots, mate.spotId, part.spotId].filter(id => active.has(id)))];
+    const seats = part.kind === "desk" ? [mate.spotId, part.spotId] : addedDesks.map(desk => desk.spotId);
+    const available = seats.filter(id => active.has(id) &&
+      (!other || !layout.groups.some(bank => bank !== joined && bank.spots.includes(id))));
+    const previousSpots = part.kind === "desk" ? joined.spots.filter(id => active.has(id)) : joined.spots;
+    joined.spots = [...new Set([...previousSpots, ...available])];
   }
   if (!group) layout.groups.push(joined);
 }

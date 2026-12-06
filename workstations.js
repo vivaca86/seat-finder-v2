@@ -92,7 +92,8 @@ function paintJoinedWorktop(ctx, part, selected) {
   } else if (part.shape === "rounded-worktop-return") {
     partLines(ctx, [[[-.13, .07], [-.19, -.49]], [[.13, .07], [.19, -.49]]], planInk.seam, .01);
   } else {
-    partLines(ctx, [[[0, -.5], [0, .5]]], planInk.partition, .11 / Math.max(frame.sx, frame.sy));
+    const dividerX = (part.endDivider ?? .5) - .5;
+    partLines(ctx, [[[dividerX, -.5], [dividerX, .5]]], planInk.partition, .11 / Math.max(frame.sx, frame.sy));
   }
   ctx.restore();
 }

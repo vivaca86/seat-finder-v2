@@ -2,7 +2,7 @@ const syncUI = Object.fromEntries([
   "open", "dialog", "close", "backup", "import-panel", "import-summary", "import", "connection", "message", "undo"
 ].map(name => [name, document.getElementById(`sync-${name}`)]));
 const editorUI = Object.fromEntries([
-  "dialog", "close", "connection", "form", "password", "submit", "message"
+  "dialog", "close", "connection", "form", "password", "submit", "message", "refresh"
 ].map(name => [name, document.getElementById(`editor-${name}`)]));
 
 const seatSync = {
@@ -186,13 +186,86 @@ function openSeatSync() {
 
 function renderEditorAccess() {
   const { status, unlocking } = seatSync;
+  const stale = Boolean(pendingSeatEdit?.outdated);
   editorUI.form.hidden = false;
-  editorUI.submit.disabled = unlocking || status !== "ready" || !editorPassword();
+  editorUI.password.disabled = stale;
+  editorUI.submit.hidden = stale;
+  editorUI.submit.disabled = stale || unlocking || status !== "ready" || !editorPassword();
+  if (editorUI.refresh) editorUI.refresh.hidden = !stale && !pendingSeatEdit?.denied;
 
   let message = "";
-  if (status !== "ready") message = syncSearchMessage();
+  if (stale) message = "편집 화면이 업데이트되었습니다. 최신 화면에서 비밀번호를 입력해 주세요.";
+  else if (status !== "ready") message = syncSearchMessage();
   else if (unlocking) message = "편집 비밀번호를 확인하는 중입니다.";
   showMessage(editorUI.connection, message);
+}
+
+function editorBundleVersion(doc, base) {
+  const expected = new URL("seat-sync.js", base);
+  for (const script of doc.scripts ?? []) {
+    const src = script.getAttribute("src");
+    if (!src) continue;
+    const bundle = new URL(src, base);
+    if (bundle.origin === expected.origin && bundle.pathname === expected.pathname) return bundle.href;
+  }
+  return null;
+}
+
+function checkEditorScreen(entry) {
+  const base = new URL(window.location.href);
+  const current = editorBundleVersion(document, base);
+  if (!current || !/^https?:$/.test(base.protocol) || !navigator.onLine || entry.screenCheck || entry.outdated) return;
+  const page = new URL("./", base);
+  page.searchParams.set("_editor-version", crypto.randomUUID());
+  const controller = new AbortController();
+  entry.screenController = controller;
+  const timer = setTimeout(() => controller.abort(), 1300);
+  entry.screenCheck = (async () => {
+    try {
+      const response = await fetch(page, { cache: "no-store", mode: "same-origin", redirect: "error",
+        credentials: "omit", signal: controller.signal });
+      if (!response.ok) return;
+      const html = new DOMParser().parseFromString(await response.text(), "text/html");
+      const latest = editorBundleVersion(html, page);
+      if (!latest || pendingSeatEdit !== entry || !editorUI.dialog.open) return;
+      if (latest !== current) {
+        entry.outdated = true;
+        clearEditorFormError();
+        renderEditorAccess();
+        editorUI.refresh?.focus({ preventScroll: true });
+      }
+    } catch {
+      // Version information is optional. The editor service still verifies the password.
+    } finally {
+      clearTimeout(timer);
+      entry.screenCheck = null;
+    }
+  })();
+}
+
+function openFreshEditorScreen() {
+  if (state.mode !== "find" || !editorUI.dialog.open || !pendingSeatEdit || state.busy) return;
+  const url = new URL("./", window.location.href);
+  url.searchParams.set("editor-upgrade", "2");
+  url.searchParams.set("fresh", crypto.randomUUID());
+  const selection = new URLSearchParams({ floor: pendingSeatEdit.floor });
+  if (pendingSeatEdit.id) selection.set("seat", pendingSeatEdit.id);
+  url.hash = selection.toString();
+  window.location.assign(url);
+}
+
+function resumeFreshEditorScreen() {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("editor-upgrade") !== "2" || state.mode !== "find") return;
+  const selection = new URLSearchParams(url.hash.slice(1));
+  url.searchParams.delete("editor-upgrade");
+  url.searchParams.delete("fresh");
+  url.hash = "";
+  history.replaceState(history.state, "", url);
+  const floor = selection.get("floor");
+  if (floors.has(floor)) setActiveFloor(floor);
+  requestEditorEntry();
+  if (pendingSeatEdit && floor === state.floor) pendingSeatEdit.id = selection.get("seat");
 }
 
 function clearLegacyEditorAddress() {
@@ -217,18 +290,25 @@ async function submitEditorPassword(event) {
   event.preventDefault();
   const entry = pendingSeatEdit;
   const password = editorPassword();
-  if (!entry || !editorUI.dialog.open || state.mode !== "find" || seatSync.unlocking || seatSync.status !== "ready" || !password) return;
+  if (!entry || entry.outdated || !editorUI.dialog.open || state.mode !== "find" || seatSync.unlocking || seatSync.status !== "ready" || !password) return;
   clearEditorFormError();
   seatSync.unlocking = true;
   renderEditorAccess();
   try {
-    const verified = await seatSync.store.enableEditor(`password:${password}`);
+    if (entry.screenCheck) await entry.screenCheck;
+    if (entry.outdated || pendingSeatEdit !== entry || !editorUI.dialog.open || state.mode !== "find") return;
+    const verified = await seatSync.store.enableEditor(`password:${password}`, "fresh-entry");
     if (verified && pendingSeatEdit === entry) completeEditorEntry(entry);
   } catch (error) {
     if (pendingSeatEdit === entry && editorUI.dialog.open) {
       const denied = error.code === "permission-denied";
-      if (denied) editorUI.password.setAttribute("aria-invalid", "true");
-      showMessage(editorUI.message, denied ? "비밀번호가 맞지 않습니다." : "편집 권한을 연결할 수 없습니다. 다시 시도해 주세요.", "error");
+      if (denied) {
+        entry.denied = true;
+        editorUI.password.setAttribute("aria-invalid", "true");
+        checkEditorScreen(entry);
+      }
+      showMessage(editorUI.message, denied ? "편집 권한을 확인하지 못했습니다. 비밀번호를 다시 입력하거나 최신 화면을 열어 주세요." :
+        "편집 권한을 연결할 수 없습니다. 다시 시도해 주세요.", "error");
       editorUI.password.focus();
     }
   } finally {
@@ -392,6 +472,18 @@ async function importLegacySeatData() {
 }
 
 function bindEditorAccess() {
+  // Cached HTML can still load the current scripts.
+  if (!editorUI.refresh) {
+    const button = document.createElement("button");
+    button.id = "editor-refresh";
+    button.type = "button";
+    button.className = "button button-outline";
+    button.textContent = "최신 화면 열기";
+    button.hidden = true;
+    editorUI.submit.after(button);
+    editorUI.refresh = button;
+  }
+  editorUI.refresh.addEventListener("click", openFreshEditorScreen);
   editorUI.close.addEventListener("click", () => {
     cancelPendingEditorEntry();
     editorUI.dialog.close();
@@ -411,6 +503,7 @@ function bindEditorAccess() {
   });
 
   clearLegacyEditorAddress();
+  resumeFreshEditorScreen();
   window.addEventListener("hashchange", clearLegacyEditorAddress);
   window.addEventListener("pagehide", () => {
     cancelPendingEditorEntry();
@@ -429,7 +522,7 @@ async function startSeatSync() {
   syncUI.undo.addEventListener("click", () => void undoFloorChange());
   renderSeatSync();
   try {
-    seatSync.store = await import("./cloud-store.js?v=editor-entry-1");
+    seatSync.store = await import("./cloud-store.js?v=editor-refresh-2");
     seatSync.store.watchLayouts(receiveSeatSync);
   } catch {
     setSeatEditor(false);

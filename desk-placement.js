@@ -114,6 +114,7 @@ function newWorkstation(point, parts, edit) {
 function mirrorWorktop(part) {
   const mirrored = { ...part };
   if (part.worktopShear !== undefined) mirrored.worktopShear = -part.worktopShear;
+  if (part.endDivider !== undefined) mirrored.endDivider = 1 - part.endDivider;
   if (part.monitorPose) {
     const [x, y, angle] = part.monitorPose;
     mirrored.monitorPose = [-x, y, -angle];
@@ -173,11 +174,7 @@ function rearWorktopObstacle(part) {
   return geometry;
 }
 
-function rearWorktopPlacement(target, wing, shape, scene) {
-  if (target?.kind !== "desk" || target.shape !== "joined-workstation" || (wing !== 0 && wing !== 1) ||
-      (shape !== "worktop-end" && shape !== "rounded-worktop-return")) {
-    return { error: "곡면 책상의 뒷변을 선택하세요." };
-  }
+function rearPanel(target, wing, shape) {
   const desk = deskGeometry(target), seam = desk.joints[wing];
   let matrix = desk.matrix;
   if (shape === "worktop-end") {
@@ -189,19 +186,78 @@ function rearWorktopPlacement(target, wing, shape, scene) {
     matrix = matrix.multiply(new DOMMatrix([-dx, -dy, nx, ny, (ax + bx + nx) / 2, (ay + by + ny) / 2]));
   }
   const object = workstationFromMatrix({ kind: "cabinet", shape }, matrix);
+  return { object, seam, seams: shape === "worktop-end" ? [seam] : desk.joints.slice(0, 2), mateId: target.id, mateIds: [target.id] };
+}
+
+function shortEnd(target, wing) {
+  const { joints } = deskGeometry(target);
+  const seam = joints[wing], hub = joints[0][1];
+  // The rear endpoint is also the tip of the partition extending from the hub.
+  const rear = seam[wing === 2 ? 0 : 1], front = seam[wing === 2 ? 1 : 0];
+  return { target, wing, seam, hub, rear, front };
+}
+
+function adjoiningEnd(end, parts) {
+  const gap = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+  let match = null;
+  for (const part of parts) {
+    if (part.shape !== "joined-workstation" || part === end.target || part.id === end.target.id) continue;
+    const other = shortEnd(part, end.wing === 2 ? 3 : 2);
+    // Back-to-back desks share the partition, not merely a corner. At the
+    // tip their short faces must continue in opposite directions on one line.
+    if (gap(end.hub, other.hub) > .025 || gap(end.rear, other.rear) > .025) continue;
+    const left = gap(end.front, end.rear), right = gap(other.front, other.rear);
+    if (Math.min(left, right) < .9 * Math.max(left, right) ||
+        distanceToDeskJoint(end.rear, [end.front, other.front]) > .025) continue;
+    if (match) return null;
+    match = other;
+  }
+  return match;
+}
+
+function endPanel(target, wing, double, parts) {
+  const end = shortEnd(target, wing);
+  const other = double ? adjoiningEnd(end, parts) : null;
+  if (double && !other) return { error: "등을 맞댄 두 책상의 짧은 끝이 일직선으로 이어진 곳을 선택하세요." };
+  const start = wing === 2 && other ? other.front : end.seam[0];
+  const finish = wing === 3 && other ? other.front : end.seam[1];
+  const rear = other ? midpointOf(end.rear, other.rear) : end.rear;
+  const hub = other ? midpointOf(end.hub, other.hub) : end.hub;
+  // The surveyed end cabinets on 9F project .35 or .37 panel lengths along
+  // the shared partition. Its direction already includes any survey skew.
+  const depth = other ? .37 : .35;
+  const nx = (rear.x - hub.x) * depth, ny = (rear.y - hub.y) * depth;
+  const dx = start.x - finish.x, dy = start.y - finish.y;
+  const m = new DOMMatrix([dx, dy, nx, ny, (start.x + finish.x + nx) / 2, (start.y + finish.y + ny) / 2]);
+  const source = { kind: "cabinet", shape: "worktop-end", endSpan: double ? 2 : 1 };
+  if (other) source.endDivider = ((rear.x - finish.x) * dx + (rear.y - finish.y) * dy) / (dx * dx + dy * dy);
+  return { object: workstationFromMatrix(source, m), seam: end.seam, seams: other ? [end.seam, other.seam] : [end.seam],
+    mateId: target.id, mateIds: other ? [target.id, other.target.id] : [target.id] };
+}
+
+function rearWorktopPlacement(target, wing, shape, scene) {
+  const end = shape === "desk-end-single" || shape === "desk-end-double";
+  if (target?.kind !== "desk" || target.shape !== "joined-workstation" ||
+      (end ? wing !== 2 && wing !== 3 : (wing !== 0 && wing !== 1) || (shape !== "worktop-end" && shape !== "rounded-worktop-return"))) {
+    return { error: end ? "곡면 책상의 짧은 끝을 선택하세요." : "곡면 책상의 뒷변을 선택하세요." };
+  }
+  const panel = end ? endPanel(target, wing, shape === "desk-end-double", scene.parts) : rearPanel(target, wing, shape);
+  if (panel.error) return panel;
+  const { object } = panel;
   if (!isLayoutPart({ ...object, id: "preview" })) return { error: "이 책상의 크기와 방향에 맞는 상판을 만들 수 없습니다." };
   const outline = deskGeometry(object);
   const blocked = scene.parts.some(part => part !== target && (!target.id || part.id !== target.id) &&
     part.kind !== "room" && deskOutlinesOverlap(outline, rearWorktopObstacle(part)));
-  if (blocked) return { error: "이 뒤쪽에는 다른 가구나 시설이 있습니다. 빈 뒷변을 선택하세요." };
+  if (blocked) return { error: end ? "이 끝에는 다른 가구나 시설이 있습니다. 빈 끝면을 선택하세요." :
+    "이 뒤쪽에는 다른 가구나 시설이 있습니다. 빈 뒷변을 선택하세요." };
   const chairRadius = 1.6, b = outline.bounds;
   const blocksChair = scene.spots.some(p => p.x >= b.left - chairRadius && p.x <= b.right + chairRadius &&
     p.y >= b.top - chairRadius && p.y <= b.bottom + chairRadius && (insideDesk(p, outline) ||
       outline.sides.some(side => distanceToDeskJoint(p, [side.p, side.q]) < chairRadius)));
   if (blocksChair) {
-    return { error: "이 뒤쪽에는 좌석이 있습니다. 빈 뒷변을 선택하세요." };
+    return { error: end ? "이 끝에는 좌석이 있습니다. 빈 끝면을 선택하세요." : "이 뒤쪽에는 좌석이 있습니다. 빈 뒷변을 선택하세요." };
   }
-  return { object, seam, seams: shape === "worktop-end" ? [seam] : desk.joints.slice(0, 2), mateId: target.id };
+  return panel;
 }
 
 function alignMovedDesk(source, pair, destination) {

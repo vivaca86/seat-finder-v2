@@ -8,22 +8,22 @@
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
   <link rel="stylesheet" href="styles.css?v=editor-workspace-1">
-  <script defer src="workstations.js?v=lobby-guide-1"></script>
-  <script defer src="desk-placement.js?v=rear-worktop-1"></script>
-  <script defer src="floor-objects.js?v=lobby-guide-1"></script>
+  <script defer src="workstations.js?v=end-worktops-1"></script>
+  <script defer src="desk-placement.js?v=end-worktops-1"></script>
+  <script defer src="floor-objects.js?v=end-worktops-1"></script>
   <script defer src="floor-layouts.js?v=lobby-guide-1"></script>
   <script defer src="floor-plan.js?v=lobby-guide-1"></script>
   <script defer src="seat-spots.js?v=touch-edit-2"></script>
   <script defer src="assets/floor-chairs.js"></script>
   <script defer src="assets/floor-worktops.js"></script>
   <script defer src="map-view.js?v=rear-worktop-1"></script>
-  <script defer src="desk-groups.js?v=rear-worktop-1"></script>
-  <script defer src="layout-editor.js?v=editor-workspace-1"></script>
-  <script defer src="seat-sync.js?v=editor-workspace-1"></script>
+  <script defer src="desk-groups.js?v=end-worktops-1"></script>
+  <script defer src="layout-editor.js?v=end-worktops-1"></script>
+  <script defer src="seat-sync.js?v=editor-refresh-2"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
   <script defer src="batch-entry.js"></script>
   <script defer src="photo-review.js?v=lobby-guide-1"></script>
-  <script defer src="seat-inspector.js?v=editor-workspace-1"></script>
+  <script defer src="seat-inspector.js?v=editor-refresh-2"></script>
   <script defer src="app.js?v=editor-workspace-1"></script>
 </head>
 <body data-mode="find">
@@ -125,7 +125,7 @@
           <div class="layout-toolbar" id="layout-toolbar" hidden>
             <div class="layout-row" id="layout-quick-add">
               <button type="button" class="button button-primary map-action" id="layout-quick-desk">책상 추가</button>
-              <button type="button" class="button button-outline map-action" id="layout-quick-rear">뒤 상판 추가</button>
+              <button type="button" class="button button-outline map-action" id="layout-quick-rear">상판 추가</button>
             </div>
             <div class="layout-row" id="layout-selection" hidden>
               <strong id="layout-selection-label" aria-live="polite"></strong>
@@ -155,8 +155,8 @@
             <div class="layout-row" id="layout-step" hidden>
               <span id="layout-step-label"></span>
               <div class="layout-row" id="layout-rear-tools" hidden>
-                <select id="layout-rear-shape" aria-label="책상 뒤 상판 모양"><option value="worktop-end">직선형</option><option value="rounded-worktop-return">코너형</option></select>
-                <button type="button" class="button button-outline map-action" id="layout-rear-next">다음 뒷변</button>
+                <select id="layout-rear-shape" aria-label="상판 모양"></select>
+                <button type="button" class="button button-outline map-action" id="layout-rear-next">다음 위치</button>
                 <label for="layout-rear-repeat"><input type="checkbox" id="layout-rear-repeat">계속 추가</label>
               </div>
               <div class="layout-rotation-controls" id="layout-place-rotation" role="group" aria-label="놓을 책상 방향" hidden>
@@ -290,6 +290,7 @@
       <p class="field-message" id="editor-message" role="status" hidden></p>
       <div class="form-actions">
         <button type="submit" class="button button-primary" id="editor-submit" disabled>편집 시작</button>
+        <button type="button" class="button button-outline" id="editor-refresh" hidden>최신 화면 열기</button>
       </div>
     </form>
   </dialog>

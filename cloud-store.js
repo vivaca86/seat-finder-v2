@@ -29,6 +29,43 @@ export function watchLayouts(notify) {
 let editorAttempt = null;
 let clearedUid = null;
 let authQueue = Promise.resolve();
+let legacyWatcher = false;
+let redirectingEditor = false;
+
+function refreshLegacyEditor() {
+  if (redirectingEditor || !document.getElementById("editor-dialog")?.open) return;
+  const page = new URL(window.location.href);
+  if (!["https:", "http:"].includes(page.protocol) || page.searchParams.get("editor-upgrade") === "2" ||
+      (!page.pathname.endsWith("/") && !page.pathname.endsWith("/index.html"))) return;
+  const folder = new URL(".", page);
+  folder.username = "";
+  folder.password = "";
+  const expected = new URL("seat-sync.js", folder);
+  const sameApp = Array.from(document.scripts).some(script => {
+    if (!script.src) return false;
+    const src = new URL(script.src, page);
+    return src.origin === expected.origin && src.pathname === expected.pathname &&
+      (legacyWatcher || src.searchParams.get("v") === "editor-workspace-1");
+  });
+  if (!sameApp) return;
+  redirectingEditor = true;
+  folder.searchParams.set("editor-upgrade", "2");
+  folder.searchParams.set("fresh", String(Date.now()));
+  window.location.replace(folder.href);
+}
+
+// Pre-password-session pages subscribe to a stored grant, then treat any
+// fulfilled enableEditor call as permission. They may browse until they edit.
+export function watchEditor(notify) {
+  legacyWatcher = true;
+  notify(false);
+  const dialog = document.getElementById("editor-dialog");
+  if (!dialog) return () => {};
+  const observer = new MutationObserver(refreshLegacyEditor);
+  observer.observe(dialog, { attributes: true, attributeFilter: ["open"] });
+  refreshLegacyEditor();
+  return () => observer.disconnect();
+}
 
 function queueAuth(operation) {
   const result = authQueue.then(operation);
@@ -63,7 +100,11 @@ export function disableEditor() {
   }).catch(() => {});
 }
 
-export async function enableEditor(token) {
+export async function enableEditor(token, entryProtocol) {
+  if (legacyWatcher || entryProtocol !== "fresh-entry") {
+    refreshLegacyEditor();
+    throw Object.assign(new Error("Open the current editor to enter a password."), { code: "editor-update-required" });
+  }
   disableEditor();
   const attempt = {};
   editorAttempt = attempt;

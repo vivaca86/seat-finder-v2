@@ -26,14 +26,66 @@ class Matrix {
 
 const sources = ["workstations.js", "desk-placement.js", "floor-objects.js", "layout-editor.js"].map(file =>
   readFileSync(new URL(`../${file}`, import.meta.url), "utf8"));
-const { fit, geom, overlaps, neighbor, rearFootprintAt } = runInNewContext(sources.join("\n") +
-  "\n({ fit: rearWorktopPlacement, geom: deskGeometry, overlaps: deskOutlinesOverlap, neighbor: joinedNeighbor, rearFootprintAt })",
+const { fit, geom, overlaps, neighbor, rearFootprintAt, workstationFromMatrix, mirrorWorktop } = runInNewContext(sources.join("\n") +
+  "\n({ fit: rearWorktopPlacement, geom: deskGeometry, overlaps: deskOutlinesOverlap, neighbor: joinedNeighbor, rearFootprintAt, workstationFromMatrix, mirrorWorktop })",
 { DOMMatrix: Matrix, document: { getElementById: () => null } });
 const desk = Object.freeze({ id: "a", kind: "desk", shape: "joined-workstation",
   spotId: "chair-a", x: 134, y: 213, width: 21.54, height: 13.27, rotation: 117, worktopShear: -.184 });
 const base = { parts: [desk], spots: [geom(desk).chair] };
 const strip = "worktop-end", corner = "rounded-worktop-return";
 function samePoint(a, b) { assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-8); }
+
+test("a one-seat end covers the short face and projects outwards along the partition", () => {
+  for (const wing of [2, 3]) {
+    const result = fit(desk, wing, "desk-end-single", base);
+    const part = result.object, outline = geom(part).outline, [a, b] = geom(desk).joints[wing];
+    assert.equal(part.shape, strip);
+    assert.equal(part.endSpan, 1);
+    assert.equal(geom(part).chair, null);
+    samePoint(outline[0], b); samePoint(outline[1], a);
+    const tip = wing === 2 ? a : b, hub = geom(desk).joints[0][1];
+    samePoint(outline[2], { x: a.x + .35 * (tip.x - hub.x), y: a.y + .35 * (tip.y - hub.y) });
+    assert.equal(overlaps(geom(desk), geom(part)), false);
+    assert.ok(fit(desk, wing, "desk-end-single", { ...base, parts: [desk, { ...part, id: "cap" }] }).error);
+  }
+});
+
+test("a two-seat end bridges both opposing faces with a single cabinet from either seat", () => {
+  const other = neighbor({ ...desk, id: "b" }, desk, 0, 1);
+  const scene = { parts: [desk, other], spots: [geom(desk).chair, geom(other).chair] };
+  const left = fit(desk, 2, "desk-end-double", scene), right = fit(other, 3, "desk-end-double", scene);
+  assert.deepEqual(left.object, right.object);
+  assert.deepEqual(Array.from(left.mateIds).sort(), ["a", "b"]);
+  assert.equal(left.seams.length, 2);
+  assert.equal(left.object.endSpan, 2);
+  assert.ok(Math.abs(left.object.endDivider - .5) < 1e-8);
+  const shape = geom(left.object);
+  samePoint(shape.outline[0], geom(desk).joints[2][1]);
+  samePoint(shape.outline[1], geom(other).joints[3][0]);
+  for (const target of [desk, other]) assert.equal(overlaps(geom(target), shape), false);
+  const cap = { ...fit(other, 3, "desk-end-single", scene).object, id: "one-end" };
+  assert.ok(fit(desk, 2, "desk-end-double", { ...scene, parts: [...scene.parts, cap] }).error);
+  assert.ok(fit(desk, 2, "desk-end-double", base).error);
+  assert.ok(fit(desk, 2, "desk-end-double", { ...scene, parts: [...scene.parts, { ...other, id: "duplicate" }] }).error);
+  assert.ok(fit(desk, 2, "desk-end-double", { ...scene, parts: [desk, { ...other, x: other.x + .2 }] }).error);
+});
+
+test("unequal compatible ends divide at the actual desk joint and reflect the divider on mirror", () => {
+  const neighborDesk = neighbor({ ...desk, id: "b" }, desk, 0, 1);
+  const g = geom(neighborDesk), hub = g.joints[0][1], [front, tip] = g.joints[3];
+  const vx = tip.x - hub.x, vy = tip.y - hub.y, wx = front.x - tip.x, wy = front.y - tip.y;
+  const k = .06 / (vx * wy - vy * wx);
+  // Stretch this short edge by 6% while keeping its shared rear partition fixed.
+  const linear = new Matrix([1 - k * wx * vy, -k * wy * vy, k * wx * vx, 1 + k * wy * vx, 0, 0]);
+  const transform = new Matrix().translate(hub.x, hub.y).multiply(linear).translate(-hub.x, -hub.y);
+  const other = workstationFromMatrix(neighborDesk, transform.multiply(g.matrix));
+  const scene = { ...base, parts: [desk, other] };
+  const { object } = fit(desk, 2, "desk-end-double", scene);
+  const divider = geom(object).matrix.transformPoint({ x: object.endDivider - .5, y: -.5 });
+  samePoint(divider, tip);
+  assert.ok(Math.abs(object.endDivider - .5) > .01);
+  assert.equal(mirrorWorktop(object).endDivider, 1 - object.endDivider);
+});
 
 test("tapping inside a proposed rear top selects its nearer wing and empty space selects nothing", () => {
   const options = shape => [0, 1].map(wing => {

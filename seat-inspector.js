@@ -151,10 +151,12 @@ function requestEditorEntry() {
   renderEditorAccess();
   editorUI.dialog.showModal();
   editorUI.password.focus();
+  checkEditorScreen(pendingSeatEdit);
 }
 
 function cancelPendingEditorEntry() {
   if (!pendingSeatEdit) return;
+  pendingSeatEdit.screenController?.abort();
   pendingSeatEdit = null;
   seatSync.unlocking = false;
   seatSync.store?.disableEditor();
