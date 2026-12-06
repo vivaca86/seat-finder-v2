@@ -53,3 +53,52 @@ test("a rotated floor fits in view, pans in screen direction and holds its pinch
   v.zoomAt(1.4, anchor, end);
   near(v.toScreen(seatAtAnchor), end);
 });
+
+test("public seat searches show full floor edges, pin picks retain the camera, and editing keeps its close view", () => {
+  const view = Object.create(MapView.prototype);
+  Object.assign(view, { minZoom: 1, maxZoom: 12, zoomChange() {}, requestDraw() {} });
+  const state = {};
+  const search = { value: "", removeAttribute() {} };
+  const source = readFileSync(new URL("../seat-inspector.js", import.meta.url), "utf8");
+  const locate = runInNewContext(source + "\nlocateSeat", {
+    document: { getElementById() {} }, state, mapView: view, ui: { search },
+    pendingSeatSearch: null, showMessage() {}, renderFind() {}, renderPins() {}
+  });
+  for (const [width, height] of [[320, 470], [390, 600], [1050, 788]]) {
+    view.canvas = { clientWidth: width, clientHeight: height };
+    for (const plan of plans) {
+      view.plan = plan;
+      const seat = { id: "edge", code: "EDGE", ...plan.fromBoard({ x: 11, y: 610 }) };
+      view.focusSeatDetail(seat);
+      assert.ok(view.zoom > 1);
+      const before = { center: { ...view.center }, zoom: view.zoom };
+      locate(seat, { showWholeFloor: false });
+      near(view.center, before.center);
+      assert.equal(view.zoom, before.zoom);
+      locate(seat);
+      assert.equal(state.selectedId, seat.id);
+      assert.equal(search.value, seat.code);
+      assert.equal(view.zoom, 1);
+      for (const x of [0, 620]) for (const y of [0, 620]) {
+        const p = view.toScreen(plan.fromBoard({ x, y }));
+        assert.ok(p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height);
+      }
+      view.zoomTarget = () => seat;
+      const distance = () => {
+        const p = view.toScreen(seat);
+        return Math.hypot(p.x - width / 2, p.y - height / 2);
+      };
+      for (let step = 0; step < 3; step++) {
+        const beforeZoom = distance();
+        view.zoomByStep(1.4);
+        assert.ok(distance() < beforeZoom);
+        const p = view.toScreen(seat);
+        assert.ok(p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height);
+      }
+      view.pan(18, -13);
+      const manualCenter = { ...view.center };
+      view.zoomByStep(1.4);
+      near(view.center, manualCenter);
+    }
+  }
+});

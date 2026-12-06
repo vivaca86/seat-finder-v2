@@ -24,7 +24,7 @@ function unprojectMapPoint(m, p) {
 }
 
 class MapView {
-  constructor(stage, markerLayer, { plan, pick, selectRegion, zoomChange, beginPartDrag, hoverPart, ambiguousTouch }) {
+  constructor(stage, markerLayer, { plan, pick, selectRegion, zoomChange, zoomTarget, beginPartDrag, hoverPart, ambiguousTouch }) {
     this.canvas = stage.querySelector("canvas");
     this.ctx = this.canvas.getContext("2d");
     this.areaLabel = stage.querySelector(".map-area-label");
@@ -43,6 +43,7 @@ class MapView {
     this.ambiguousTouch = ambiguousTouch;
     this.selectRegion = selectRegion;
     this.zoomChange = zoomChange;
+    this.zoomTarget = zoomTarget;
     this.pointers = new Map();
     this.plan = plan;
     this.orientNorth();
@@ -208,13 +209,14 @@ class MapView {
 
   moveTo(point, zoom) {
     this.pendingView = null;
+    this.buttonZoomSeat = null;
     const { x, y, width, height } = this.plan.frame;
     this.center = {
       x: Math.max(x, Math.min(x + width, point.x)),
       y: Math.max(y, Math.min(y + height, point.y))
     };
     this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, zoom));
-    this.zoomChange(this.zoom, this.minZoom, this.maxZoom);
+    this.zoomChange(this.zoom, this.minZoom, this.maxZoom, this.isFloorOverview);
     this.requestDraw();
   }
 
@@ -223,11 +225,16 @@ class MapView {
     this.moveTo({ x: x + width / 2, y: y + height / 2 }, this.minZoom);
   }
 
+  get isFloorOverview() {
+    const { x, y, width, height } = this.plan.frame;
+    return this.zoom === this.minZoom && this.center.x === x + width / 2 && this.center.y === y + height / 2;
+  }
+
   focus(point) {
     this.moveTo(point, Math.max(this.zoom, this.width < 540 ? 4.1 : 3.2));
   }
 
-  showSearchSeat(point) {
+  focusSeatDetail(point) {
     this.frameWorkspaces(point, this.width < 620 ? 2.8 : 3.4);
   }
 
@@ -292,6 +299,26 @@ class MapView {
 
   pan(dx, dy) {
     this.moveTo(this.toFloor({ x: this.width / 2 - dx, y: this.height / 2 - dy }), this.zoom);
+  }
+
+  zoomByStep(factor) {
+    const seat = this.zoomTarget?.();
+    if (!seat || (!this.isFloorOverview && this.buttonZoomSeat !== seat.id)) {
+      this.zoomAt(factor);
+      return;
+    }
+    if (this.zoom * factor <= this.minZoom) {
+      this.fit();
+      return;
+    }
+    const anchor = this.toScreen(seat);
+    // Keep the point visible while bringing it closer to the middle with each + step.
+    const towardCenter = factor > 1 ? 1 - this.zoom / Math.min(this.maxZoom, this.zoom * factor) : 0;
+    this.zoomAt(factor, anchor, {
+      x: anchor.x + (this.width / 2 - anchor.x) * towardCenter,
+      y: anchor.y + (this.height / 2 - anchor.y) * towardCenter
+    });
+    this.buttonZoomSeat = seat.id;
   }
 
   zoomAt(factor, anchor = { x: this.width / 2, y: this.height / 2 }, destination = anchor) {
@@ -448,8 +475,8 @@ class MapView {
         case "ArrowDown": this.pan(0, -step); break;
         case "ArrowLeft": this.pan(step, 0); break;
         case "ArrowRight": this.pan(-step, 0); break;
-        case "+": case "=": this.zoomAt(1.35); break;
-        case "-": this.zoomAt(1 / 1.35); break;
+        case "+": case "=": this.zoomByStep(1.35); break;
+        case "-": this.zoomByStep(1 / 1.35); break;
         case "0": this.fit(); break;
         case "Enter": this.pick(this.center, "keyboard"); break;
         default: return;

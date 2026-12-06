@@ -49,9 +49,11 @@ const mapView = new MapView(ui.stage, byId("marker-layer"), {
     if (state.photoEdit) pickPhotoRegion(start, end);
     else pickLayoutArea(start, end);
   },
-  zoomChange(zoom, min, max) {
+  zoomTarget: selectedFindLocation,
+  zoomChange(zoom, min, max, isFloorOverview) {
     ui.zoomIn.disabled = zoom >= max;
     ui.zoomOut.disabled = zoom <= min;
+    renderOverviewAction(isFloorOverview);
   }
 });
 
@@ -307,6 +309,11 @@ function findMatches(query) {
   return exact ? [exact] : state.seats.filter(seat => codeKey(seat.code).includes(query));
 }
 
+function selectSearchResult(seat) {
+  locateSeat(seat);
+  if (smallScreen.matches) ui.canvas.focus({ preventScroll: true });
+}
+
 function requestedFloor(query) {
   return /^([1-9]\d*)(?:층|F)$/.exec(query)?.[1] ?? null;
 }
@@ -414,7 +421,7 @@ function renderFind() {
   if (state.query) {
     const matches = findMatches(state.query);
     if (matches.length) {
-      ui.result.replaceChildren(element("p", "list-summary", `검색 결과 ${matches.length}석`), seatList(matches, locateSeat));
+      ui.result.replaceChildren(element("p", "list-summary", `검색 결과 ${matches.length}석`), seatList(matches, selectSearchResult));
     } else {
       const message = seatSync.status === "ready" || seatSync.records.has(state.floor) ?
         "일치하는 좌석이 없습니다." : syncSearchMessage();
@@ -539,7 +546,7 @@ function renderPins() {
     }
     const seat = state.seats.find(item => item.id === id);
     if (!seat) return;
-    if (state.mode === "find") locateSeat(seat);
+    if (state.mode === "find") locateSeat(seat, { showWholeFloor: false });
     else if (state.layoutEdit) pickRegisteredLayoutSeat(seat);
     else if (state.spotEdit?.mode === "remove" && !state.busy) {
       const activePoints = allSeatSpots();
@@ -589,30 +596,13 @@ function changeMode(mode, selectedSeat = null) {
   renderRegistered();
   renderPins();
   renderSeatSync();
-  if (previousSeat?.areaId) focusArea(legacyArea(previousSeat.areaId));
-  else if (previousSeat) mapView.showSearchSeat(previousSeat);
-  else mapView.fit();
+  mapView.fit();
   (registering || smallScreen.matches ? ui.canvas : ui.search).focus({ preventScroll: true });
 }
 
 function focusArea(area) {
   const { x, y, width, height } = area.bounds;
   mapView.focusBounds({ x: x - 220, y: y - 160, width: width + 440, height: height + 320 });
-}
-
-function locateSeat(seat, fillInput = true, focusSeat = true) {
-  pendingSeatSearch = null;
-  state.selectedId = seat.id;
-  if (fillInput) ui.search.value = seat.code;
-  showMessage(ui.searchMessage, "");
-  ui.search.removeAttribute("aria-invalid");
-  renderFind();
-  renderPins();
-  if (focusSeat) {
-    const area = legacyArea(seat.areaId);
-    if (area) focusArea(area);
-    else mapView.showSearchSeat(seat);
-  }
 }
 
 function focusRegister(pointerType) {
@@ -652,7 +642,7 @@ function pickSeatLocation(point, pointerType) {
       const points = desk?.spotId && allSeatSpots();
       if (points) seat = state.seats.find(entry => claimedSpotId(entry, points) === desk.spotId);
     }
-    if (seat) locateSeat(seat);
+    if (seat) locateSeat(seat, { showWholeFloor: false });
     return;
   }
   if (!seatSync.canEdit || state.busy || state.confirming) return;
@@ -889,9 +879,16 @@ document.addEventListener("pointerdown", event => {
   if (ui.editorMore.open && !ui.editorMore.contains(event.target)) ui.editorMore.open = false;
 });
 
-function waitForSeatSearch(query) {
+function hasLongerSeatCode(query) {
+  return state.seats.some(seat => {
+    const key = codeKey(seat.code);
+    return key.length > query.length && key.startsWith(query);
+  });
+}
+
+function waitForSeatSearch(query, submitted = false) {
   pendingSeatSearch = query && seatSync.status !== "ready" && !seatSync.records.has(state.floor) ?
-    { query, floor: state.floor, x: mapView.center.x, y: mapView.center.y, zoom: mapView.zoom } : null;
+    { query, submitted, floor: state.floor, x: mapView.center.x, y: mapView.center.y, zoom: mapView.zoom } : null;
 }
 
 function updateSearchInput() {
@@ -910,8 +907,10 @@ function updateSearchInput() {
   waitForSeatSearch(query);
   const exact = query && state.seats.find(seat => codeKey(seat.code) === query);
   if (exact) {
+    // A short exact number may still be a prefix of the number being typed.
+    const showWholeFloor = state.selectedId !== exact.id && !hasLongerSeatCode(query);
     state.query = query;
-    locateSeat(exact, false);
+    locateSeat(exact, { fillInput: false, showWholeFloor });
   } else {
     presentQuery("");
   }
@@ -942,13 +941,14 @@ ui.searchForm.addEventListener("submit", event => {
     }
     const floor = seatPrefix.exec(query)?.[1];
     if (floor) setActiveFloor(floor);
-    waitForSeatSearch(query);
+    waitForSeatSearch(query, true);
     const matches = requestedFloor(query) ? [] : findMatches(query);
     if (matches.length === 1) {
       state.query = query;
-      locateSeat(matches[0]);
+      selectSearchResult(matches[0]);
       return;
     }
+    if (matches.length > 1 && smallScreen.matches) ui.search.focus({ preventScroll: true });
   }
   presentQuery(query);
 });
@@ -1095,8 +1095,8 @@ ui.deleteSeat.addEventListener("click", async () => {
   }
 });
 
-ui.zoomIn.addEventListener("click", () => mapView.zoomAt(1.4));
-ui.zoomOut.addEventListener("click", () => mapView.zoomAt(1 / 1.4));
+ui.zoomIn.addEventListener("click", () => mapView.zoomByStep(1.4));
+ui.zoomOut.addEventListener("click", () => mapView.zoomByStep(1 / 1.4));
 ui.reset.addEventListener("click", () => mapView.fit());
 
 function renderUpdatedSeatData() {
@@ -1132,7 +1132,11 @@ function renderUpdatedSeatData() {
       state.seats.find(seat => codeKey(seat.code) === pending.query);
     if (exact) {
       state.query = pending.query;
-      locateSeat(exact, false, pending.zoom === mapView.zoom && pending.x === mapView.center.x && pending.y === mapView.center.y);
+      const cameraUnchanged = pending.zoom === mapView.zoom && pending.x === mapView.center.x && pending.y === mapView.center.y;
+      locateSeat(exact, { fillInput: false, showWholeFloor: cameraUnchanged && (pending.submitted || !hasLongerSeatCode(pending.query)) });
+      if (pending.submitted && smallScreen.matches && ui.searchForm.contains(document.activeElement)) {
+        ui.canvas.focus({ preventScroll: true });
+      }
     }
   }
   renderFind();

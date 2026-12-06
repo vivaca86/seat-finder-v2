@@ -6,6 +6,37 @@ const inspector = Object.fromEntries([
 let sheetExpanded = false;
 let pendingSeatEdit = null;
 
+function locateSeat(seat, { fillInput = true, showWholeFloor = true } = {}) {
+  pendingSeatSearch = null;
+  state.selectedId = seat.id;
+  if (fillInput) ui.search.value = seat.code;
+  showMessage(ui.searchMessage, "");
+  ui.search.removeAttribute("aria-invalid");
+  renderFind();
+  renderPins();
+  if (showWholeFloor) mapView.fit();
+}
+
+function selectedFindLocation() {
+  if (state.mode !== "find" || !state.selectedId) return null;
+  const seat = state.seats.find(entry => entry.id === state.selectedId);
+  if (!seat?.areaId) return seat;
+  const area = legacyArea(seat.areaId);
+  return area && { id: seat.id, x: area.bounds.x + area.bounds.width / 2, y: area.bounds.y + area.bounds.height / 2 };
+}
+
+function renderOverviewAction(isFloorOverview) {
+  const selected = state.mode === "find" && Boolean(state.selectedId);
+  const action = selected && isFloorOverview ? "좌석 확대" : "전체 보기";
+  const label = action === "좌석 확대" ? "선택한 좌석 확대" : `${state.floor}층 전체 도면 보기`;
+  const button = inspector.overview;
+  if (button.title === label && Boolean(button.dataset.action) === selected) return;
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  if (selected) button.dataset.action = action;
+  else delete button.dataset.action;
+}
+
 function deskForRegistration(seat) {
   if (!seat || seat.areaId) return null;
   const spotId = claimedSpotId(seat, allSeatSpots());
@@ -81,7 +112,7 @@ function renderSeatInspector() {
     }));
   }
   inspector["nearby-section"].hidden = !neighbors.length;
-  inspector.overview.setAttribute("aria-label", `${state.floor}층 전체 도면 보기`);
+  renderOverviewAction(mapView.isFloorOverview);
   showSheetSecondary(Boolean(neighbors.length) || !finding && !editing && !state.photoEdit);
 }
 
@@ -98,7 +129,7 @@ function enterInspectedSeatEdit({ floor, id }) {
     state.selectedId = seat.id;
     resetLayoutEditor();
     chooseLayoutRefs([{ kind: "desk", id: desk.id }]);
-    mapView.showSearchSeat(seat);
+    mapView.focusSeatDetail(seat);
     ui.canvas.focus({ preventScroll: true });
   } else if (seat) {
     editSeat(seat);
@@ -140,7 +171,11 @@ function bindSeatInspector() {
     renderSeatInspector();
   });
   smallScreen.addEventListener("change", renderSeatInspector);
-  inspector.overview.addEventListener("click", () => mapView.fit());
+  inspector.overview.addEventListener("click", () => {
+    const point = selectedFindLocation();
+    if (point && mapView.isFloorOverview) mapView.focusSeatDetail(point);
+    else mapView.fit();
+  });
   editorUI.dialog.addEventListener("close", () => {
     if (editorUI.dialog.open || !pendingSeatEdit) return;
     pendingSeatEdit = null;
