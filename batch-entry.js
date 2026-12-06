@@ -1,17 +1,26 @@
 const batchUI = Object.fromEntries([
-  "open", "dialog", "close", "form", "list", "problem", "tools", "next", "progress", "zone", "skip", "stop", "message"
+  "open", "dialog", "close", "form", "list", "problem", "tools", "next", "progress", "zone", "skip", "stop", "message",
+  "sequence-mode", "list-mode", "sequence-fields", "list-fields", "start-zone", "start-number", "number"
 ].map(name => [name, document.getElementById(`batch-${name}`)]));
 
 const batchDraftKey = "seat-finder-v2:batch-draft:1";
+
+function batchHasNext(batch) {
+  return batch && (batch.mode === "sequence" || batch.index < batch.list.length);
+}
 
 function readBatchDraft() {
   try {
     const draft = JSON.parse(window.sessionStorage.getItem(batchDraftKey));
     const floor = floors.get(draft?.floor);
-    if (!floor || !Array.isArray(draft.list) || !draft.list.every(value =>
-        typeof value === "string" && value.length > 0 && value.length <= 48)) return null;
-    if (!Number.isSafeInteger(draft.index) || draft.index < 0 || draft.index >= draft.list.length ||
-        !Number.isSafeInteger(draft.saved) || draft.saved < 0 || draft.saved > draft.index ||
+    if (!floor || !Number.isSafeInteger(draft.index) || draft.index < 0 ||
+        !Number.isSafeInteger(draft.saved) || draft.saved < 0 || draft.saved > draft.index) return null;
+    if (draft.mode === "sequence") {
+      if (!floor.zones.includes(draft.zone) || typeof draft.nextCode !== "string" || draft.nextCode.length > 48 ||
+          draft.last && (!floor.zones.includes(draft.last.zone) || typeof draft.last.nextCode !== "string" ||
+            !/^\d{1,48}$/.test(draft.last.nextCode))) return null;
+    } else if (draft.mode != null || !Array.isArray(draft.list) || draft.index >= draft.list.length ||
+        !draft.list.every(value => typeof value === "string" && value.length > 0 && value.length <= 48) ||
         (draft.zone !== "" && !floor.zones.includes(draft.zone))) return null;
     if (draft.pendingId !== null && (typeof draft.pendingId !== "string" ||
         !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(draft.pendingId))) return null;
@@ -24,7 +33,7 @@ function readBatchDraft() {
 }
 
 function warnBatchExit(event) {
-  if (!state.batch?.list[state.batch.index]) return;
+  if (!batchHasNext(state.batch)) return;
   event.preventDefault();
   event.returnValue = true;
 }
@@ -35,7 +44,7 @@ function clearBatchDraft() {
 }
 
 function rememberBatchDraft(batch) {
-  if (batch.index >= batch.list.length) return clearBatchDraft();
+  if (!batchHasNext(batch)) return clearBatchDraft();
   try {
     window.sessionStorage.setItem(batchDraftKey, JSON.stringify(batch));
     window.removeEventListener("beforeunload", warnBatchExit);
@@ -44,8 +53,19 @@ function rememberBatchDraft(batch) {
   }
 }
 
-function advanceBatch(batch, revision) {
+function advanceBatch(batch, revision, registration) {
   batch.last = revision ? { index: batch.index, revision } : null;
+  if (batch.mode === "sequence") {
+    const { code, zone } = registration;
+    const suffix = code.startsWith(zone) ? code.slice(zone.length) : "";
+    batch.zone = zone;
+    batch.nextCode = "";
+    if (/^\d+$/.test(suffix)) {
+      if (batch.last) Object.assign(batch.last, { nextCode: suffix, zone });
+      const next = (BigInt(suffix) + 1n).toString().padStart(suffix.length, "0");
+      if (zone.length + next.length <= 48) batch.nextCode = next;
+    }
+  }
   batch.pendingId = null;
   batch.index++;
   batch.saved++;
@@ -57,14 +77,17 @@ function resumeBatchDraft(batch) {
   setActiveFloor(batch.floor);
   changeMode("register");
   // The transaction may have committed just before the tab reloaded.
-  if (batch.pendingId && state.seats.some(seat => seat.id === batch.pendingId)) advanceBatch(batch);
+  const committed = batch.pendingId && state.seats.find(seat => seat.id === batch.pendingId);
+  if (committed) advanceBatch(batch, null, committed);
   openBatch(batch);
-  if (batch.index < batch.list.length) showMessage(batchUI.message, "남은 번호부터 연속 등록을 이어갑니다.");
+  if (batchHasNext(batch)) showMessage(batchUI.message, "남은 번호부터 연속 등록을 이어갑니다.");
 }
 
 function openBatch(batch) {
   state.batch = batch;
-  batchUI.zone.replaceChildren(new Option("도면 구역 기준", ""), ...floors.get(state.floor).zones.map(zone => new Option(zone, zone)));
+  const options = floors.get(state.floor).zones.map(zone => new Option(zone, zone));
+  if (batch.mode !== "sequence") options.unshift(new Option("도면 구역 기준", ""));
+  batchUI.zone.replaceChildren(...options);
   batchUI.zone.value = batch.zone;
   showMessage(ui.registerMessage, "");
   showMessage(ui.spotMessage, "");
@@ -80,11 +103,18 @@ function renderBatchEntry() {
   batchUI.open.disabled = state.busy || seatSync.status !== "ready";
   batchUI.tools.hidden = !batch;
   if (!batch) return;
-  const next = batch.list[batch.index];
-  batchUI.next.textContent = next ? `다음 번호 ${next}` : `${batch.saved}석 등록 완료`;
-  batchUI.progress.textContent = next ? `${batch.index + 1} / ${batch.list.length}` : "";
-  batchUI.zone.hidden = !next;
-  batchUI.skip.hidden = !next;
+  const sequence = batch.mode === "sequence";
+  const active = batchHasNext(batch);
+  batchUI.next.textContent = sequence ? "다음 번호" : active ? `다음 번호 ${batch.list[batch.index]}` : `${batch.saved}석 등록 완료`;
+  batchUI.progress.textContent = sequence ? `${batch.saved}석 등록` : active ? `${batch.index + 1} / ${batch.list.length}` : "";
+  batchUI.number.hidden = !sequence;
+  batchUI.number.disabled = state.busy;
+  if (sequence) {
+    if (batchUI.number.value !== batch.nextCode) batchUI.number.value = batch.nextCode;
+    batchUI.zone.value = batch.zone;
+  }
+  batchUI.zone.hidden = !active;
+  batchUI.skip.hidden = sequence || !active;
   batchUI.zone.disabled = state.busy;
   batchUI.skip.disabled = state.busy;
   batchUI.stop.disabled = state.busy;
@@ -93,39 +123,51 @@ function renderBatchEntry() {
 function startBatchEntry(event) {
   event.preventDefault();
   if (batchUI.open.disabled || hasActiveEditorTool()) return;
-  const list = batchUI.list.value.split(/[\r\n,;\t]+/).map(codeText).filter(Boolean);
-  const zones = floors.get(state.floor).zones;
-  const codes = new Set(state.seats.map(seat => codeKey(seat.code)));
-  if (!list.length) {
-    showMessage(batchUI.problem, "등록할 번호를 입력해 주세요.", "error");
-    return;
+  const batch = { floor: state.floor, index: 0, saved: 0, last: null, pendingId: null, zone: "" };
+  if (batchUI["sequence-mode"].checked) {
+    const number = codeText(batchUI["start-number"].value);
+    const zone = batchUI["start-zone"].value;
+    const { error } = sequenceSeatCode(number, zone);
+    if (error) return showMessage(batchUI.problem, error, "error");
+    Object.assign(batch, { mode: "sequence", nextCode: number, zone });
+  } else {
+    const list = batchUI.list.value.split(/[\r\n,;\t]+/).map(codeText).filter(Boolean);
+    const error = batchListError(list);
+    if (error) return showMessage(batchUI.problem, error, "error");
+    batch.list = list;
   }
-  for (const value of list) {
-    const { code, error } = checkedCode(value, zones[0]);
-    if (error) {
-      showMessage(batchUI.problem, `${value} · ${error}`, "error");
-      return;
-    }
-    if (seatPrefix.test(value)) {
-      const key = codeKey(code);
-      if (codes.has(key)) {
-        showMessage(batchUI.problem, `${code} 번호가 이미 등록됐거나 목록에 두 번 있습니다.`, "error");
-        return;
-      }
-      codes.add(key);
-    }
-  }
-  const batch = { floor: state.floor, list, index: 0, saved: 0, last: null, pendingId: null, zone: "" };
   rememberBatchDraft(batch);
   batchUI.dialog.close();
   openBatch(batch);
 }
 
+function sequenceSeatCode(number, zone) {
+  return /^\d+$/.test(number) ? checkedCode(number, zone) : { error: "좌석 번호의 숫자만 입력하세요." };
+}
+
+function batchListError(list) {
+  const zones = floors.get(state.floor).zones;
+  const codes = new Set(state.seats.map(seat => codeKey(seat.code)));
+  if (!list.length) return "등록할 번호를 입력해 주세요.";
+  for (const value of list) {
+    const { code, error } = checkedCode(value, zones[0]);
+    if (error) return `${value} · ${error}`;
+    if (seatPrefix.test(value)) {
+      const key = codeKey(code);
+      if (codes.has(key)) {
+        return `${code} 번호가 이미 등록됐거나 목록에 두 번 있습니다.`;
+      }
+      codes.add(key);
+    }
+  }
+}
+
 async function registerBatchSpot(spot) {
   const batch = state.batch;
-  const value = batch?.list[batch.index];
-  if (!value || state.busy || !seatSync.canEdit) return;
-  const { code, zone, error } = checkedCode(value, batchUI.zone.value || spot.zone);
+  if (!batchHasNext(batch) || state.busy || !seatSync.canEdit) return;
+  const sequence = batch.mode === "sequence";
+  const value = sequence ? codeText(batch.nextCode) : batch.list[batch.index];
+  const { code, zone, error } = sequence ? sequenceSeatCode(value, batch.zone) : checkedCode(value, batch.zone || spot.zone);
   if (error) {
     showMessage(batchUI.message, error, "error");
     return;
@@ -137,15 +179,17 @@ async function registerBatchSpot(spot) {
   setBusy(true);
   try {
     const result = await updateSeatData(layout => {
-      if (layout.seats.some(seat => seat.id === id)) return { alreadyRegistered: true };
+      const committed = layout.seats.find(seat => seat.id === id);
+      if (committed) return { alreadyRegistered: true, registration: committed };
       return storeSeatNumber(layout, draft, code, zone, id);
     });
     if (result.error) {
       showMessage(batchUI.message, result.error, "error");
       return;
     }
-    advanceBatch(batch, result.alreadyRegistered ? null : result.record.revision);
-    showMessage(batchUI.message, result.alreadyRegistered ? "이미 저장된 번호를 확인했습니다." : `${code} 등록`, "success");
+    const registration = result.registration ?? { code, zone };
+    advanceBatch(batch, result.alreadyRegistered ? null : result.record.revision, registration);
+    showMessage(batchUI.message, result.alreadyRegistered ? `이전에 저장한 ${registration.code} 확인 · 다음 의자를 선택하세요.` : `${code} 등록`, "success");
     renderRegistered();
     renderPins();
   } catch {
@@ -159,6 +203,10 @@ function rewindBatchRegistration(revision) {
   const batch = state.batch;
   if (batch?.last?.revision !== revision) return;
   batch.index = batch.last.index;
+  if (batch.mode === "sequence") {
+    batch.nextCode = batch.last.nextCode;
+    batch.zone = batch.last.zone;
+  }
   batch.saved--;
   batch.last = null;
   batch.pendingId = null;
@@ -167,14 +215,37 @@ function rewindBatchRegistration(revision) {
 }
 
 function bindBatchEntry() {
+  const selectMode = () => {
+    const sequence = batchUI["sequence-mode"].checked;
+    batchUI["sequence-fields"].hidden = !sequence;
+    batchUI["start-number"].disabled = !sequence;
+    batchUI["list-fields"].hidden = sequence;
+    batchUI.list.disabled = sequence;
+    showMessage(batchUI.problem, "");
+  };
   batchUI.open.addEventListener("click", () => {
     batchUI.form.reset();
-    showMessage(batchUI.problem, "");
+    batchUI["start-zone"].replaceChildren(...floors.get(state.floor).zones.map(zone => new Option(zone, zone)));
+    selectMode();
     batchUI.dialog.showModal();
   });
+  for (const mode of ["sequence-mode", "list-mode"]) batchUI[mode].addEventListener("change", selectMode);
+  batchUI["start-number"].addEventListener("input", () => showMessage(batchUI.problem, ""));
   batchUI.close.addEventListener("click", () => batchUI.dialog.close());
   batchUI.form.addEventListener("submit", startBatchEntry);
   batchUI.list.addEventListener("input", () => showMessage(batchUI.problem, ""));
+  batchUI.number.addEventListener("focus", event => event.target.select());
+  batchUI.number.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    ui.canvas.focus({ preventScroll: true });
+  });
+  batchUI.number.addEventListener("input", () => {
+    if (state.batch?.mode !== "sequence" || state.busy) return;
+    state.batch.nextCode = batchUI.number.value;
+    rememberBatchDraft(state.batch);
+    showMessage(batchUI.message, "");
+  });
   batchUI.zone.addEventListener("change", () => {
     if (!state.batch || state.busy) return;
     state.batch.zone = batchUI.zone.value;
@@ -182,7 +253,7 @@ function bindBatchEntry() {
   });
   batchUI.skip.addEventListener("click", () => {
     const batch = state.batch;
-    if (state.busy || !batch?.list[batch.index]) return;
+    if (state.busy || batch?.mode === "sequence" || !batchHasNext(batch)) return;
     batch.index++;
     batch.pendingId = null;
     rememberBatchDraft(batch);
