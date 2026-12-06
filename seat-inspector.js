@@ -99,6 +99,10 @@ function showSheetSecondary(hasContent) {
   document.body.classList.toggle("is-sheet-expanded", finding && mobile && hasContent && expanded);
 }
 
+function batchTaskLabel(batch) {
+  return batch.mode === "sequence" ? "연속 등록" : "번호 목록 등록";
+}
+
 function renderSeatInspector() {
   const finding = state.mode === "find";
   const { selected, seat } = inspectorSelection();
@@ -106,7 +110,7 @@ function renderSeatInspector() {
   const editing = state.layoutEdit;
   const zone = seat?.zone ?? state.draft?.zone;
   const context = finding ? (seat ? "선택한 좌석" : "층별 안내") :
-    editing ? "도면 편집" : state.photoEdit ? "사진으로 수정" : state.batch ? "연속 등록" : "좌석 편집";
+    editing ? "도면 편집" : state.photoEdit ? "사진으로 수정" : state.batch ? batchTaskLabel(state.batch) : "좌석 편집";
   const title = seat?.code ?? (selected.length ? selectionName(selected) :
     state.draft ? "좌석 번호 등록" : editing ? "요소 선택" : `${state.floor}층 도면`);
   const location = zone ? [`${state.floor}층`, `${zone} 구역`, area?.label].filter(Boolean).join(" · ") :
@@ -172,8 +176,8 @@ function requestEditorEntry() {
   if (saved) {
     Object.assign(pendingSeatEdit, { numberDraft, batchDraft });
     editorUI["draft-resume"].checked = true;
-    editorUI["draft-label"].textContent = batchDraft ?
-      `${saved.floor}층 연속 등록 이어서 하기` : `${saved.floor}층 미저장 번호 이어서 편집`;
+    const task = batchDraft ? `${batchTaskLabel(batchDraft)} 이어서 하기` : "미저장 번호 이어서 편집";
+    editorUI["draft-label"].textContent = `${saved.floor}층 ${task}`;
   }
   clearEditorFormError();
   renderEditorAccess();

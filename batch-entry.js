@@ -1,6 +1,5 @@
 const batchUI = Object.fromEntries([
-  "open", "dialog", "close", "form", "list", "problem", "tools", "next", "progress", "zone", "skip", "stop", "message",
-  "sequence-mode", "list-mode", "sequence-fields", "list-fields", "start-zone", "start-number", "number"
+  "open", "dialog", "close", "form", "list", "problem", "tools", "next", "progress", "zone", "skip", "stop", "message", "number"
 ].map(name => [name, document.getElementById(`batch-${name}`)]));
 
 const batchDraftKey = "seat-finder-v2:batch-draft:1";
@@ -86,6 +85,7 @@ function resumeBatchDraft(batch) {
 
 function openBatch(batch) {
   state.batch = batch;
+  ui.editorMore.open = false;
   const options = floors.get(state.floor).zones.map(zone => new Option(zone, zone));
   if (batch.mode !== "sequence") options.unshift(new Option("도면 구역 기준", ""));
   batchUI.zone.replaceChildren(...options);
@@ -98,10 +98,18 @@ function openBatch(batch) {
   ui.canvas.focus({ preventScroll: true });
 }
 
+function batchEntryWorkspace() {
+  return state.mode === "register" && seatSync.canEdit && !hasActiveEditorTool();
+}
+
+function canStartBatchEntry() {
+  return batchEntryWorkspace() && !state.busy && seatSync.status === "ready";
+}
+
 function renderBatchEntry() {
   const batch = state.batch;
-  batchUI.open.hidden = state.mode !== "register" || !seatSync.canEdit || hasActiveEditorTool();
-  batchUI.open.disabled = state.busy || seatSync.status !== "ready";
+  batchUI.open.hidden = !batchEntryWorkspace();
+  batchUI.open.disabled = !canStartBatchEntry();
   batchUI.tools.hidden = !batch;
   if (!batch) return;
   const sequence = batch.mode === "sequence";
@@ -123,20 +131,14 @@ function renderBatchEntry() {
 
 function startBatchEntry(event) {
   event.preventDefault();
-  if (batchUI.open.disabled || hasActiveEditorTool()) return;
-  const batch = { floor: state.floor, index: 0, saved: 0, last: null, pendingId: null, zone: "" };
-  if (batchUI["sequence-mode"].checked) {
-    const number = codeText(batchUI["start-number"].value);
-    const zone = batchUI["start-zone"].value;
-    const { error } = sequenceSeatCode(number, zone);
-    if (error) return showMessage(batchUI.problem, error, "error");
-    Object.assign(batch, { mode: "sequence", nextCode: number, zone });
-  } else {
-    const list = batchUI.list.value.split(/[\r\n,;\t]+/).map(codeText).filter(Boolean);
-    const error = batchListError(list);
-    if (error) return showMessage(batchUI.problem, error, "error");
-    batch.list = list;
+  if (!canStartBatchEntry()) {
+    if (seatSync.status !== "ready") showMessage(batchUI.problem, "공유 저장에 연결되면 시작할 수 있습니다.", "error");
+    return;
   }
+  const list = batchUI.list.value.split(/[\r\n,;\t]+/).map(codeText).filter(Boolean);
+  const error = batchListError(list);
+  if (error) return showMessage(batchUI.problem, error, "error");
+  const batch = { floor: state.floor, list, index: 0, saved: 0, last: null, pendingId: null, zone: "" };
   rememberBatchDraft(batch);
   batchUI.dialog.close();
   openBatch(batch);
@@ -216,22 +218,13 @@ function rewindBatchRegistration(revision) {
 }
 
 function bindBatchEntry() {
-  const selectMode = () => {
-    const sequence = batchUI["sequence-mode"].checked;
-    batchUI["sequence-fields"].hidden = !sequence;
-    batchUI["start-number"].disabled = !sequence;
-    batchUI["list-fields"].hidden = sequence;
-    batchUI.list.disabled = sequence;
-    showMessage(batchUI.problem, "");
-  };
   batchUI.open.addEventListener("click", () => {
+    if (!canStartBatchEntry()) return;
     batchUI.form.reset();
-    batchUI["start-zone"].replaceChildren(...floors.get(state.floor).zones.map(zone => new Option(zone, zone)));
-    selectMode();
+    showMessage(batchUI.problem, "");
     batchUI.dialog.showModal();
+    batchUI.list.focus();
   });
-  for (const mode of ["sequence-mode", "list-mode"]) batchUI[mode].addEventListener("change", selectMode);
-  batchUI["start-number"].addEventListener("input", () => showMessage(batchUI.problem, ""));
   batchUI.close.addEventListener("click", () => batchUI.dialog.close());
   batchUI.form.addEventListener("submit", startBatchEntry);
   batchUI.list.addEventListener("input", () => showMessage(batchUI.problem, ""));

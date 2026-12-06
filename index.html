@@ -7,7 +7,7 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=nearby-numbers-1">
+  <link rel="stylesheet" href="styles.css?v=list-entry-1">
   <script defer src="workstations.js?v=end-worktops-1"></script>
   <script defer src="desk-placement.js?v=mobile-resume-1"></script>
   <script defer src="floor-objects.js?v=mobile-scope-1"></script>
@@ -19,12 +19,12 @@
   <script defer src="map-view.js?v=nearby-numbers-1"></script>
   <script defer src="desk-groups.js?v=mobile-resume-1"></script>
   <script defer src="layout-editor.js?v=number-default-1"></script>
-  <script defer src="seat-sync.js?v=nearby-numbers-1"></script>
+  <script defer src="seat-sync.js?v=list-entry-1"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
-  <script defer src="batch-entry.js?v=number-default-1"></script>
+  <script defer src="batch-entry.js?v=list-entry-1"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
   <script defer src="seat-number-draft.js?v=nearby-numbers-1"></script>
-  <script defer src="seat-inspector.js?v=number-default-1"></script>
+  <script defer src="seat-inspector.js?v=list-entry-1"></script>
   <script defer src="app.js?v=nearby-numbers-1"></script>
 </head>
 <body data-mode="find">
@@ -105,7 +105,6 @@
           <strong id="map-seat-code" class="sr-only" aria-live="polite" hidden></strong>
           <p id="editor-seat-guide" class="editor-guide" hidden>빈 의자를 누르고 추천 번호를 확인한 뒤 저장하세요.</p>
           <div class="map-header-actions">
-            <button type="button" class="button button-outline map-action" id="batch-open" aria-haspopup="dialog" hidden>연속 등록</button>
             <div class="map-spot-actions" id="spot-actions" role="group" aria-label="선택한 좌석 점" hidden>
               <button type="button" class="button button-primary map-action" id="save-spot" disabled>이 위치에 추가</button>
               <button type="button" class="button button-outline map-action" id="cancel-spot">취소</button>
@@ -221,6 +220,7 @@
           <details class="editor-more" id="editor-more" hidden>
             <summary>편집 도구</summary>
             <div class="editor-more-panel">
+              <button type="button" class="button button-outline map-action" id="batch-open" aria-haspopup="dialog" aria-controls="batch-dialog" hidden>번호 목록으로 등록</button>
               <div id="app-layout-more" hidden>
                 <div class="layout-row" id="layout-add-tools">
                   <select id="layout-kind" aria-label="추가할 도면 요소"></select>
@@ -290,30 +290,16 @@
   </main>
   <dialog class="sync-dialog" id="batch-dialog" aria-labelledby="batch-title">
     <div class="sync-heading">
-      <h2 id="batch-title">연속 등록</h2>
+      <h2 id="batch-title">번호 목록으로 등록</h2>
       <button type="button" class="icon-button" id="batch-close" aria-label="닫기"><span class="icon icon-close" aria-hidden="true"></span></button>
     </div>
     <form id="batch-form">
-      <fieldset class="batch-modes">
-        <legend class="sr-only">번호 입력 방식</legend>
-        <label><input type="radio" id="batch-sequence-mode" name="batch-mode" checked>다음 번호 자동</label>
-        <label><input type="radio" id="batch-list-mode" name="batch-mode">번호 목록</label>
-      </fieldset>
-      <div id="batch-sequence-fields">
-        <label for="batch-start-number">시작 번호</label>
-        <div class="prefixed-input">
-          <select id="batch-start-zone" aria-label="시작 번호 구역"></select>
-          <input id="batch-start-number" type="text" inputmode="numeric" maxlength="48" placeholder="예: 21" autocomplete="off" required>
-        </div>
-        <p class="field-message">빈 의자를 누르면 다음 번호가 준비됩니다. 번호가 건너뛰면 의자를 누르기 전에 숫자를 고치세요.</p>
-      </div>
-      <div id="batch-list-fields" hidden>
-        <label for="batch-list">등록할 번호 목록</label>
-        <textarea class="batch-list" id="batch-list" rows="5" maxlength="50000" placeholder="4N-012&#10;4S-015" aria-describedby="batch-problem" autocomplete="off" spellcheck="false" required disabled></textarea>
-      </div>
+      <label for="batch-list">좌석 번호를 한 줄에 하나씩 입력하세요.</label>
+      <textarea class="batch-list" id="batch-list" rows="4" maxlength="50000" placeholder="21&#10;22&#10;25" aria-describedby="batch-hint batch-problem" autocomplete="off" spellcheck="false" required autofocus></textarea>
+      <p class="field-message" id="batch-hint">시작한 뒤 빈 의자를 누르면 목록 순서대로 한 자리씩 바로 저장됩니다.</p>
       <p class="field-message" id="batch-problem" role="status" hidden></p>
       <div class="form-actions">
-        <button type="submit" class="button button-primary">연속 등록 시작</button>
+        <button type="submit" class="button button-primary">목록 등록 시작</button>
       </div>
     </form>
   </dialog>

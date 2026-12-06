@@ -14,16 +14,16 @@ function fixture() {
   const state = { floor: "8", seats: [], mode: "register" }, auth = { canEdit: true, status: "ready" };
   const get = id => {
     if (!nodes.has(id)) nodes.set(id, { value: "", addEventListener(type, fn) { this[type] = fn; },
-      close: noop, replaceChildren: noop, focus: noop });
+      showModal() { this.open = true; }, close() { this.open = false; }, reset: noop, replaceChildren: noop, focus: noop });
     return nodes.get(id);
   };
   const server = { seats: [], revision: 225 };
   const api = runInNewContext(source + `
     bindBatchEntry();
     ({start: () => startBatchEntry({preventDefault(){}}), pick: registerBatchSpot,
-      read: readBatchDraft, resume: resumeBatchDraft, undo: rewindBatchRegistration})
+      read: readBatchDraft, resume: resumeBatchDraft, undo: rewindBatchRegistration, render: renderBatchEntry})
   `, {
-    document: { getElementById: get }, state, seatSync: auth, ui: { canvas: get("canvas") },
+    document: { getElementById: get }, state, seatSync: auth, ui: { canvas: get("canvas"), editorMore: get("editor-more") },
     window: { sessionStorage: storage, addEventListener: (_, fn) => warnings.add(fn),
       removeEventListener: (_, fn) => warnings.delete(fn) },
     crypto: { randomUUID }, floors: new Map([["8", { zones: ["8N", "8S"] }]]), Option: class {},
@@ -51,12 +51,60 @@ function fixture() {
       return { ...result, record: { revision: server.revision } };
     },
     renderRegister: noop, renderRegistered: noop, renderPins: noop, showMessage: noop, rememberRegisteredNumber: noop,
-    setBusy: b => { state.busy = b; }, hasActiveEditorTool: () => Boolean(state.batch)
+    setBusy: b => { state.busy = b; },
+    hasActiveEditorTool: () => Boolean(state.draft || state.batch || state.spotEdit || state.layoutEdit || state.photoEdit)
   });
   const start = () => { get("batch-list").value = "11\n12\n13"; api.start(); };
   const reload = () => { state.mode = "find"; state.floor = "6"; state.batch = null; state.seats = [...server.seats]; };
   return { api, data, get, storage, warnings, state, auth, server, start, reload };
 }
+
+test("starting a new batch requires a valid list in the online seat registration workspace", () => {
+  const f = fixture(), button = f.get("batch-open"), dialog = f.get("batch-dialog");
+  const menu = f.get("editor-more");
+  menu.open = true;
+  f.api.render();
+  assert.equal(button.hidden || button.disabled, false);
+  button.click();
+  assert.equal(dialog.open, true);
+  for (const text of ["", "8N15,8N15"]) {
+    f.get("batch-list").value = text;
+    f.api.start();
+    assert.equal(dialog.open, true);
+    assert.equal(f.api.read(), null);
+  }
+  f.get("batch-close").click();
+  assert.equal(menu.open, true);
+  button.click();
+  f.get("batch-list").value = "8N15,8S22";
+  f.auth.status = "offline";
+  f.api.start();
+  assert.equal(f.api.read(), null);
+  f.auth.status = "ready";
+  f.api.start();
+  assert.deepEqual(Array.from(f.state.batch.list), ["8N15", "8S22"]);
+  assert.equal(f.state.batch.mode, undefined);
+  assert.equal(dialog.open || menu.open, false);
+  assert.equal(f.server.revision, 225);
+});
+
+test("hidden and disabled list entries cannot start a batch after an editor state change", () => {
+  for (const [key, value, hidden] of [
+    ["mode", "find", true], ["canEdit", false, true], ["draft", {}, true], ["layoutEdit", {}, true],
+    ["photoEdit", {}, true], ["spotEdit", {}, true], ["busy", true, false], ["status", "offline", false]
+  ]) {
+    const f = fixture(), button = f.get("batch-open");
+    const target = key in f.auth ? f.auth : f.state;
+    target[key] = value;
+    f.api.render();
+    assert.equal(button.hidden, hidden);
+    assert.equal(button.disabled, true);
+    button.click();
+    assert.ok(!f.get("batch-dialog").open);
+    f.start();
+    assert.equal(f.api.read(), null);
+  }
+});
 
 test("batch resumes the same floor, zone and next number after login; skip, undo and finish update the checkpoint", async () => {
   const f = fixture();
@@ -84,11 +132,12 @@ test("batch resumes the same floor, zone and next number after login; skip, undo
   assert.equal(f.api.read(), null);
 });
 
-function startSequence(f, value = "009", zone = "8S") {
-  f.get("batch-sequence-mode").checked = true;
-  f.get("batch-start-zone").value = zone;
-  f.get("batch-start-number").value = value;
-  f.api.start();
+function resumeLegacySequence(f, value = "009", zone = "8S") {
+  f.storage.setItem("seat-finder-v2:batch-draft:1", JSON.stringify({
+    mode: "sequence", floor: "8", zone, nextCode: value, index: 0, saved: 0, pendingId: null, last: null
+  }));
+  f.reload();
+  f.api.resume(f.api.read());
   assert.equal(f.state.batch.mode, "sequence");
 }
 
@@ -102,7 +151,7 @@ const chair = id => ({ id, zone: "8N", x: 10, y: 20 });
 
 test("consecutive registration uses the fixed zone and preserves padding when a suggested number is edited", async () => {
   const f = fixture();
-  startSequence(f);
+  resumeLegacySequence(f);
   await f.api.pick(chair("first"));
   assert.equal(f.state.batch.nextCode, "010");
   editNext(f, "027");
@@ -127,7 +176,7 @@ test("consecutive registration uses the fixed zone and preserves padding when a 
 
 test("a duplicate number or occupied chair leaves the consecutive proposal unchanged and preserves the occupant", async () => {
   const f = fixture();
-  startSequence(f);
+  resumeLegacySequence(f);
   const occupied = { id: "existing", spotId: "already-occupied", code: "8S009", zone: "8S" };
   f.server.seats.push(occupied);
   await f.api.pick(chair("free-chair"));
@@ -145,7 +194,7 @@ test("a duplicate number or occupied chair leaves the consecutive proposal uncha
 
 test("consecutive numbers handle digit strings beyond integer precision and stop proposing at the seat code limit", async () => {
   const f = fixture();
-  startSequence(f, "0009007199254740992");
+  resumeLegacySequence(f, "0009007199254740992");
   await f.api.pick(chair("large"));
   assert.equal(f.state.batch.nextCode, "0009007199254740993");
   editNext(f, "12B");
@@ -164,7 +213,7 @@ test("consecutive numbers handle digit strings beyond integer precision and stop
 
 test("undo of the registered revision restores its exact suffix and zone after the operator changed the next proposal", async () => {
   const f = fixture();
-  startSequence(f, "027");
+  resumeLegacySequence(f, "027");
   await f.api.pick(chair("first"));
   const savedRevision = f.server.revision;
   editNext(f, "054");
@@ -184,7 +233,7 @@ test("undo of the registered revision restores its exact suffix and zone after t
 test("pending consecutive registration resumes from the committed seat on login or retry, without writing a second seat", async () => {
   for (const visibleOnResume of [true, false]) {
     const f = fixture();
-    startSequence(f, "010", "8N");
+    resumeLegacySequence(f, "010", "8N");
     const checkpoint = f.api.read();
     const id = randomUUID();
     checkpoint.pendingId = id;
@@ -209,7 +258,7 @@ test("pending consecutive registration resumes from the committed seat on login 
 test("editing the proposal after an interrupted save keeps its pending identity and retries the actual outcome once", async () => {
   for (const failure of ["before-commit", "after-commit"]) {
     const f = fixture();
-    startSequence(f, "009");
+    resumeLegacySequence(f, "009");
     f.server.failNext = failure;
     await f.api.pick(chair("original"));
     const pendingId = f.api.read().pendingId;

@@ -177,20 +177,9 @@ input[aria-invalid="true"] { border-color: #ad5146; }
 .layout-toolbar button { touch-action: manipulation; }
 .layout-toolbar [aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .editor-progress { color: var(--muted); font-size: .875rem; }
-.batch-modes {
-  display: flex; padding: 3px; margin: 0 0 16px; border: 0; border-radius: 9px; background: #eef1f7;
-}
-.batch-modes label {
-  position: relative; flex: 1; display: grid; place-items: center; min-height: 42px;
-  margin: 0; border-radius: 7px; color: #43516a; cursor: pointer;
-}
-.batch-modes input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.batch-modes label:has(input:checked) { background: white; color: var(--accent); box-shadow: 0 1px 4px #24345126; }
-.batch-modes label:has(input:focus-visible) { outline: 2px solid var(--accent); }
 .batch-code-fields { display: flex; align-items: stretch; gap: 3px; }
 .batch-code-fields input { width: 6ch; min-width: 60px; padding-inline: 6px; font-variant-numeric: tabular-nums; }
-.batch-code-fields select, #batch-sequence-fields select { min-height: 44px; }
-#batch-sequence-fields .prefixed-input { max-width: 13rem; }
+.batch-code-fields select { min-height: 44px; }
 .batch-list {
   display: block;
   width: 100%;
