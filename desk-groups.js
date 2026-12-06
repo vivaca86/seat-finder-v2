@@ -147,14 +147,35 @@ function rotateDeskGroup(selection, center, flipped = false) {
   });
 }
 
+function deskGroupRotationPlacement(layout, selection, draft, snapDistance) {
+  const anchor = deskGroupCenter(selection, draft.rotation);
+  const items = rotateDeskGroup(withWorkstationSeats(layout, selection), anchor, draft.flipped);
+  if (!draft.rotation && !draft.flipped) return { items, anchor, error: "" };
+  if (draft.rotationStep !== "snap") return { items, anchor, error: layoutPlacementError(items, layout) };
+  const scene = deskPlacementScene(layout, items);
+  const validate = candidate => {
+    const error = layoutPlacementError(candidate, layout, scene);
+    if (error) return error;
+    for (const { object } of candidate) {
+      if (object.kind !== "table" && object.kind !== "chair") continue;
+      const surface = floorObstacleGeometry(object);
+      if (surface.outline.some(p => !mapView.plan.floorZone(mapView.plan.fromBoard(p)))) return "가구 전체가 도면 안에 들어오도록 놓아 주세요.";
+      if (scene.obstacles.some(other => deskOutlinesOverlap(surface, other.geometry)) ||
+          scene.spots.some(point => chairTouchesSurface(point, surface))) return "가구가 다른 가구·좌석과 겹칩니다.";
+    }
+    return "";
+  };
+  const placed = snapRotatedDeskGroup(items, anchor, snapDistance, scene, validate);
+  return { ...placed, error: placed.seam ? "" : validate(placed.items) };
+}
+
 function visibleDeskGroupRotation() {
-  const draft = state.layoutEdit?.properties;
+  const edit = state.layoutEdit, draft = edit?.properties;
   if (!draft?.groupId) return null;
   const selection = selectedLayoutItems();
   if (selectedDeskGroup(selection)?.id !== draft.groupId) return null;
-  const anchor = deskGroupCenter(selection, draft.rotation);
-  const items = rotateDeskGroup(withWorkstationSeats(state, selection), anchor, draft.flipped);
-  return { ...previewLayoutItems(items, anchor), error: layoutPlacementError(items, state) };
+  const placed = deskGroupRotationPlacement(state, selection, draft, edit.snapDistance);
+  return { ...previewLayoutItems(placed.items, placed.anchor), ...placed };
 }
 
 function previewLayoutItems(items, anchor = null) {

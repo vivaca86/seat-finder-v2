@@ -313,14 +313,19 @@ function mirroredNeighbor(part, [a, b]) {
     rotation: signedDegrees(2 * directionOf(a, b) - part.rotation) };
 }
 
-function moveToJoinedDesk(items, source, placed) {
+function joinedDeskTransform(source, placed) {
   const turn = signedDegrees(placed.rotation - source.rotation);
-  const transform = new DOMMatrix().translate(placed.x, placed.y).rotate(turn).translate(-source.x, -source.y);
+  const matrix = new DOMMatrix().translate(placed.x, placed.y).rotate(turn).translate(-source.x, -source.y);
+  return { turn, matrix };
+}
+
+function moveToJoinedDesk(items, source, placed) {
+  const { turn, matrix } = joinedDeskTransform(source, placed);
   const chair = deskGeometry(placed).chair;
   return items.map(item => {
     if (item.object === source) return { ...item, object: placed };
     const id = item.newSpotId ?? item.seats?.spot?.id;
-    const { x, y } = id && id === placed.spotId ? chair : transform.transformPoint(item.object);
+    const { x, y } = id && id === placed.spotId ? chair : matrix.transformPoint(item.object);
     return { ...item, object: { ...item.object, x, y, rotation: signedDegrees(item.object.rotation + turn) } };
   });
 }
@@ -460,7 +465,7 @@ function snapWorkstation(items, edit, scene, validate) {
         Math.hypot(target.x - source.x, target.y - source.y) > limit + (Math.hypot(target.width, target.height) + Math.hypot(source.width, source.height)) / 2) continue;
     for (const j of deskGeometry(target).joints.keys()) {
       for (const candidate of workstationEdgeFits(base, target, j, adding, orientations)) {
-        if (candidate.dist <= limit && candidate.turn <= maxTurn) proposals.push(candidate);
+        if (candidate.dist <= limit && candidate.turn <= maxTurn && !(edit.fullJointsOnly && candidate.partial)) proposals.push(candidate);
       }
     }
   }
@@ -470,4 +475,44 @@ function snapWorkstation(items, edit, scene, validate) {
     if (!validate(snapped)) return { items: snapped, seam, mateId, mirrored };
   }
   return { items };
+}
+
+function snapRotatedDeskGroup(items, anchor, snapDistance, scene, validate) {
+  const reach = Math.min(snapDistance, 8), proposals = [];
+  const targets = scene.parts.filter(p => p.shape === "joined-workstation")
+    .map(target => ({ target, bounds: deskGeometry(target).bounds }));
+  for (const { object: desk } of items) {
+    if (desk.shape !== "joined-workstation") continue;
+    const source = deskGeometry(desk).bounds;
+    for (const { target, bounds } of targets) {
+      if (source.left > bounds.right + reach || source.right < bounds.left - reach ||
+          source.top > bounds.bottom + reach || source.bottom < bounds.top - reach) continue;
+      for (let joint = 0; joint < workstationJoints.length; joint++) {
+        for (const fit of workstationEdgeFits(desk, target, joint, false, [false])) {
+          if (!fit.partial && fit.dist <= reach && fit.turn <= 15.001) proposals.push({ desk, ...fit });
+        }
+      }
+    }
+  }
+  if (!proposals.length) return { items, anchor };
+  const bounds = items.map(({ object }) => floorObstacleGeometry(object).bounds);
+  const xs = [Math.min(...bounds.map(b => b.left)), Math.max(...bounds.map(b => b.right))];
+  const ys = [Math.min(...bounds.map(b => b.top)), Math.max(...bounds.map(b => b.bottom))];
+  const corners = xs.flatMap(x => ys.map(y => ({ x, y })));
+  // Even the far end of a long bank must stay within the same small snap radius.
+  proposals.sort((a, b) => a.score - b.score);
+  for (const { desk, placed, seam } of proposals) {
+    const { matrix, turn } = joinedDeskTransform(desk, placed);
+    if (corners.some(corner => {
+      const p = matrix.transformPoint(corner);
+      return Math.hypot(p.x - corner.x, p.y - corner.y) > reach + .000001;
+    })) continue;
+    const transform = object => {
+      const { x, y } = matrix.transformPoint(object);
+      return { ...object, x, y, rotation: signedDegrees(object.rotation + turn) };
+    };
+    const fitted = items.map(item => ({ ...item, object: transform(item.object) }));
+    if (!validate(fitted)) return { items: fitted, anchor: transform(anchor), seam };
+  }
+  return { items, anchor };
 }

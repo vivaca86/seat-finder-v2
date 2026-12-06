@@ -31,9 +31,11 @@ const identity = ({ x, y }) => ({ x, y });
 const plan = { toBoard: identity, fromBoard: identity, floorZone: () => "8N",
   seatPart: spot => ({ kind: "seat", ...identity(spot), width: 6, height: 5, rotation: 0 }) };
 const { fit, geom, overlaps, neighbor, rearFootprintAt, workstationFromMatrix, mirrorWorktop,
-  layoutPlacement, propertyPlacement, updateLayoutObjects, selectedLayoutItems, storeLayoutPlacement, newSpotPlacementError } = runInNewContext(sources.join("\n") +
+  layoutPlacement, propertyPlacement, deskGroupRotationPlacement, rotateDeskGroup, deskGroupCenter,
+  updateLayoutObjects, selectedLayoutItems, storeLayoutPlacement, newSpotPlacementError } = runInNewContext(sources.join("\n") +
   "\n({ fit: rearWorktopPlacement, geom: deskGeometry, overlaps: deskOutlinesOverlap, neighbor: joinedNeighbor, rearFootprintAt," +
-  "workstationFromMatrix, mirrorWorktop, layoutPlacement, propertyPlacement, updateLayoutObjects, selectedLayoutItems, storeLayoutPlacement, newSpotPlacementError })",
+  "workstationFromMatrix, mirrorWorktop, layoutPlacement, propertyPlacement, deskGroupRotationPlacement, rotateDeskGroup, deskGroupCenter," +
+  "updateLayoutObjects, selectedLayoutItems, storeLayoutPlacement, newSpotPlacementError })",
 { DOMMatrix: Matrix, document: { getElementById: () => null }, mapView: { plan }, crypto: { randomUUID },
   allSeatSpots: layout => layout.customSpots, claimedSpotId: seat => seat.spotId,
   spotAlreadyMarked: (point, seats, spots) => [...seats, ...spots].some(p => Math.hypot(p.x - point.x, p.y - point.y) < .01) });
@@ -258,6 +260,90 @@ test("waiting for the first edge is neutral feedback, but cannot commit a placem
   const missed = propertyPlacement(floor, selection, {}, edit);
   assert.equal(missed.awaitingEdge, false);
   assert.ok(missed.error);
+});
+
+test("a mobile 30° step joins a compatible edge, carries only its chair and saves the displayed pose", () => {
+  const target = { ...desk, id: "fixed", spotId: "fixed-chair" };
+  const aligned = neighbor(desk, target, 1, 0);
+  const moving = { ...aligned, x: aligned.x + 2, rotation: aligned.rotation - 42 };
+  const fixedSpot = { ...geom(target).chair, id: target.spotId }, movingSpot = { ...geom(moving).chair, id: moving.spotId };
+  const unaffected = { id: "unrelated", x: 300, y: 250 };
+  const floor = { objects: [target, moving], groups: [], seats: [fixedSpot, movingSpot, unaffected].map((spot, i) =>
+    ({ id: `reg-${i}`, code: `8N${i + 1}`, spotId: spot.id, ...identity(spot) })), customSpots: [fixedSpot, movingSpot, unaffected] };
+  const selected = [{ kind: "desk", id: moving.id }], items = selectedLayoutItems(floor, selected);
+  const changes = { rotation: moving.rotation + 30 };
+  const step = { selected, snapDistance: 8, properties: { rotationStep: "snap" } };
+  const preview = propertyPlacement(floor, items, changes, step);
+  assert.equal(preview.mateId, target.id);
+  assert.equal(preview.mirrored, false);
+  const finalDesk = preview.items[0].object, finalChair = preview.items[1].object;
+  samePoint(finalDesk, aligned);
+  samePoint(finalChair, geom(finalDesk).chair);
+  assert.ok(Math.abs(finalDesk.rotation - aligned.rotation) < 1e-7);
+  assert.equal(finalDesk.worktopShear, moving.worktopShear);
+  const exact = propertyPlacement(floor, items, changes, { ...step, properties: { rotationStep: "exact" } });
+  assert.equal(exact.seam, undefined);
+  assert.equal(exact.items[0].object.rotation, changes.rotation);
+  samePoint(exact.items[0].object, moving);
+  assert.equal(updateLayoutObjects(floor, step, "resize", changes).error, undefined);
+  samePoint(floor.objects[1], finalDesk);
+  samePoint(floor.seats[1], finalChair);
+  samePoint(floor.seats[0], fixedSpot);
+  samePoint(floor.seats[2], unaffected);
+});
+
+test("a mobile rotation preserves the fractional 30° step when free and rejects an obstructed position", () => {
+  const original = { ...desk, rotation: 11.1234567 };
+  const floor = { objects: [original], customSpots: [{ id: desk.spotId, ...geom(original).chair }], seats: [] };
+  const ref = { kind: desk.kind, id: desk.id }, changes = { rotation: original.rotation + 30 };
+  const edit = { selected: [ref], properties: { rotationStep: "snap" }, snapDistance: 8 };
+  const selected = selectedLayoutItems(floor, edit.selected);
+  const placed = propertyPlacement(floor, selected, changes, edit);
+  assert.equal(placed.error, "");
+  assert.equal(placed.items[0].object.rotation, changes.rotation);
+  samePoint(placed.items[0].object, desk);
+  const inside = geom(placed.items[0].object).matrix.transformPoint({ x: 0, y: .25 });
+  floor.objects.push({ kind: "cabinet", id: "blocking", ...inside, width: 5, height: 5, rotation: 0 });
+  assert.ok(propertyPlacement(floor, selected, changes, edit).error);
+  const unchanged = JSON.stringify(floor);
+  assert.ok(updateLayoutObjects(floor, edit, "resize", changes).error);
+  assert.equal(JSON.stringify(floor), unchanged);
+});
+
+test("a rotated bank joins an external edge rigidly without reassigning members or moving an external chair", () => {
+  const target = { ...desk, id: "fixed", spotId: "fixed-chair" };
+  const aligned = neighbor(desk, target, 1, 0);
+  const dx = aligned.x - target.x, dy = aligned.y - target.y, len = Math.hypot(dx, dy);
+  for (const extraTurn of [0, 12]) {
+    const distance = extraTurn ? 180 : 40;
+    const first = { ...aligned, x: aligned.x + 2 * dx / len, y: aligned.y + 2 * dy / len };
+    const second = { ...first, id: "b", spotId: "chair-b", x: first.x + distance * dx / len, y: first.y + distance * dy / len };
+    const approximate = rotateDeskGroup([first, second].map(object => ({ object })), { ...first, rotation: extraTurn });
+    const original = rotateDeskGroup(approximate, deskGroupCenter(approximate, -30)).map(i => i.object);
+    const group = { id: "bank", parts: [desk.id, second.id], spots: [] };
+    const objects = [target, ...original];
+    const floor = { objects, groups: [structuredClone(group)], customSpots: objects.map(d => ({ id: d.spotId, ...geom(d).chair })),
+      seats: objects.map((d, i) => ({ id: `reg-${i}`, spotId: d.spotId, ...geom(d).chair, code: `8N${i + 1}` })) };
+    const selected = original.map(d => ({ id: d.id, kind: "desk" })), refs = selectedLayoutItems(floor, selected);
+    const draft = { groupId: group.id, rotationStep: "snap", rotation: 30 };
+    const fullTurn = deskGroupRotationPlacement(floor, refs, { ...draft, rotation: 0 }, 8);
+    assert.equal(fullTurn.seam, undefined);
+    samePoint(fullTurn.items[0].object, original[0]);
+    const placed = deskGroupRotationPlacement(floor, refs, draft, 8);
+    assert.equal(placed.error, "");
+    assert.equal(Boolean(placed.seam), extraTurn === 0);
+    samePoint(placed.items[0].object, extraTurn ? approximate[0].object : aligned);
+    assert.ok(Math.abs(Math.hypot(placed.items[0].object.x - placed.items[1].object.x,
+      placed.items[0].object.y - placed.items[1].object.y) - distance) < 1e-8);
+    const before = JSON.stringify(floor.seats[0]);
+    assert.equal(updateLayoutObjects(floor, { selected, snapDistance: 8 }, "rotate-group", draft).error, undefined);
+    assert.equal(JSON.stringify(floor.seats[0]), before);
+    assert.deepEqual(floor.groups, [group]);
+    for (let i = 1; i <= 2; i++) {
+      samePoint(floor.objects[i], placed.items[i - 1].object);
+      samePoint(floor.seats[i], geom(floor.objects[i]).chair);
+    }
+  }
 });
 
 test("ordinary and curved desks keep a stationary registered chair out of a rotation or conversion preview", () => {

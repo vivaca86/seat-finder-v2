@@ -16,15 +16,18 @@ function numberDraftFixture() {
   const state = { floor: "8", mode: "register", seats: [original], draft: { ...original, original } };
   const ui = { register: { value: "490" } }, seatSync = { canEdit: true };
   const api = runInNewContext(source("seat-number-draft.js") +
-    "\n({ readSeatNumberDraft, rememberSeatNumberDraft, resumeSeatNumberDraft, clearSeatNumberDraft })", {
+    between(app, "function canLeaveSeatDraft(", "function renderEditorNavigation(") +
+    between(app, "function selectDraft(", "function closeDraft(") +
+    between(app, "function storeSeatNumber(", "ui.registerForm.addEventListener") +
+    "\n({ readSeatNumberDraft, rememberSeatNumberDraft, resumeSeatNumberDraft, clearSeatNumberDraft, pickSeatLocation, editSeat, storeSeatNumber })", {
       window: { sessionStorage, addEventListener: (_, f) => warnings.add(f), removeEventListener: (_, f) => warnings.delete(f) },
       state, ui, seatSync, floors: new Map([["8", { zones: ["8N", "8S"] }]]), validSeat: s => typeof s.id === "string",
-      canLeaveSeatDraft: () => state.draft?.original && !state.draft.pickedSpot && ui.register.value === "49",
+      clearRegisterMessage() {}, renderRegister() {}, renderRegistered() {}, renderPins() {}, focusRegister() {},
       sameSeatRecord: (a, b) => !!a && Object.keys(b).every(k => a[k] === b[k]),
       sameSeatCoordinates: (a, b) => a.x === b.x && a.y === b.y, claimedSpotId: s => s.spotId,
       setActiveFloor: floor => { state.floor = floor; }, changeMode: mode => { state.mode = mode; },
-      allSeatSpots: () => points, selectDraft: (draft, value) => { state.draft = draft; ui.register.value = value; },
-      mapView: { focus() {} }, showMessage: (_, msg) => messages.push(msg)
+      allSeatSpots: () => points, codeKey: s => s, legacyArea: () => null,
+      mapView: { focus() {}, seatTargetAt: spot => spot }, showMessage: (_, msg) => messages.push(msg)
     });
   const reload = () => { state.draft = null; state.floor = "6"; state.mode = "find"; ui.register.value = ""; };
   return { api, state, ui, seatSync, original, points, values, sessionStorage, messages, warnings, reload };
@@ -65,10 +68,83 @@ test("draft recovery checks the original number and the destination chair after 
       assert.equal(f.state.draft.spotId, "p2");
       assert.equal(f.ui.register.value, "490");
     } else {
-      assert.equal(f.state.draft, null);
-      assert.match(f.messages.at(-1), /변경.*490/);
+      assert.equal(f.state.draft.needsSelection, true);
+      assert.equal(f.state.draft.spotId, undefined);
+      assert.equal(f.ui.register.value, "490");
+      assert.match(f.messages.at(-1), /다시 선택/);
+      assert.ok(f.api.storeSeatNumber(f.state, f.state.draft, "8N490", "8N", "new-id").error);
     }
   }
+});
+
+test("a claimed target retains its input and chosen zone across reloads and a different free chair", () => {
+  for (const original of [true, false]) {
+    const f = numberDraftFixture();
+    f.state.draft = { original: original ? { ...f.original } : undefined, id: original ? f.original.id : null,
+      zone: "8S", pickedSpot: true, spotId: "p2", x: 7, y: 6 };
+    f.api.rememberSeatNumberDraft();
+    f.state.seats.push({ id: "peer", code: "8N50", spotId: "p2", x: 7, y: 6 });
+    for (let n = 0; n < 2; n++) {
+      f.reload();
+      f.api.resumeSeatNumberDraft(f.api.readSeatNumberDraft());
+      assert.equal(f.state.draft.needsSelection, true);
+      assert.equal(f.api.readSeatNumberDraft().zone, "8S");
+      assert.equal(f.ui.register.value, "490");
+    }
+    const next = { id: "new-chair", zone: "8N", x: 9, y: 8 };
+    f.points.push(next);
+    f.api.pickSeatLocation(next, "touch");
+    assert.equal(f.state.draft.spotId, next.id);
+    assert.equal(f.ui.register.value, "490");
+    assert.equal(f.api.readSeatNumberDraft().zone, "8S");
+    assert.equal(f.state.draft.id, original ? f.original.id : null);
+    const id = f.state.draft.id ?? "new-id";
+    assert.equal(f.api.storeSeatNumber(f.state, f.state.draft, "8S490", "8S", id), undefined);
+    assert.equal(f.state.seats.find(s => s.id === id).spotId, next.id);
+    assert.equal(f.state.seats.find(s => s.id === "peer").code, "8N50");
+  }
+});
+
+test("recovery of a changed registration requires selecting its latest number before editing the same ID", () => {
+  const f = numberDraftFixture();
+  f.api.rememberSeatNumberDraft();
+  f.original.code = "8N51";
+  f.reload();
+  f.api.resumeSeatNumberDraft(f.api.readSeatNumberDraft());
+  f.api.pickSeatLocation(f.points[1], "touch");
+  assert.equal(f.state.draft.needsSelection, true);
+  assert.equal(f.state.draft.original.code, "8N49");
+  f.api.editSeat(f.original);
+  assert.equal(f.state.draft.id, "one");
+  assert.equal(f.state.draft.original.code, "8N51");
+  assert.equal(f.ui.register.value, "490");
+  f.original.code = "8N52";
+  assert.equal(f.api.storeSeatNumber(f.state, f.state.draft, "8N490", "8N", "one").reselect, true);
+  assert.equal(f.original.code, "8N52");
+});
+
+test("a deleted registration can be recreated on an explicitly chosen chair only while its old ID is missing", () => {
+  const f = numberDraftFixture();
+  f.api.rememberSeatNumberDraft();
+  f.state.seats = [];
+  f.reload();
+  f.api.resumeSeatNumberDraft(f.api.readSeatNumberDraft());
+  assert.match(f.messages.at(-1), /삭제.*새 번호/);
+  f.api.pickSeatLocation(f.points[1], "touch");
+  assert.equal(f.state.draft.id, null);
+  assert.equal(f.state.draft.createFromDeleted, true);
+  assert.equal(f.ui.register.value, "490");
+  f.reload();
+  f.api.resumeSeatNumberDraft(f.api.readSeatNumberDraft());
+  f.state.seats.push(f.original);
+  assert.equal(f.api.storeSeatNumber(f.state, f.state.draft, "8N490", "8N", "new-id").reselect, true);
+  assert.equal(f.state.seats.length, 1);
+  f.reload();
+  f.api.resumeSeatNumberDraft(f.api.readSeatNumberDraft());
+  f.api.pickSeatLocation(f.points[1], "touch");
+  assert.equal(f.state.draft.needsSelection, true);
+  f.api.editSeat(f.original);
+  assert.equal(f.state.draft.id, "one");
 });
 
 test("unavailable session storage falls back to an exit warning only while a number is dirty", () => {

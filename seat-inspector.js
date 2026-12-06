@@ -172,12 +172,15 @@ function requestEditorEntry() {
   if (seatSync.canEdit) setSeatEditor(false);
   pendingSeatEdit = { floor: state.floor, id: state.selectedId };
   editorUI.form.reset();
-  const saved = readSeatNumberDraft();
+  const numberDraft = readSeatNumberDraft();
+  const batchDraft = numberDraft ? null : readBatchDraft();
+  const saved = numberDraft ?? batchDraft;
   editorUI["draft-option"].hidden = !saved;
   if (saved) {
-    pendingSeatEdit.numberDraft = saved;
+    Object.assign(pendingSeatEdit, { numberDraft, batchDraft });
     editorUI["draft-resume"].checked = true;
-    editorUI["draft-label"].textContent = `${saved.floor}층 미저장 번호 이어서 편집`;
+    editorUI["draft-label"].textContent = batchDraft ?
+      `${saved.floor}층 연속 등록 이어서 하기` : `${saved.floor}층 미저장 번호 이어서 편집`;
   }
   clearEditorFormError();
   renderEditorAccess();
@@ -202,13 +205,16 @@ function completeEditorEntry(target) {
   pendingSeatEdit = null;
   seatSync.unlocking = false;
   try {
-    const resume = target.numberDraft && editorUI["draft-resume"].checked;
+    const resume = editorUI["draft-resume"].checked;
     setSeatEditor(true);
     editorUI.dialog.close();
-    if (resume) {
+    if (resume && target.batchDraft) {
+      resumeBatchDraft(target.batchDraft);
+    } else if (resume && target.numberDraft) {
       resumeSeatNumberDraft(target.numberDraft);
     } else {
       if (target.numberDraft) clearSeatNumberDraft();
+      if (target.batchDraft) clearBatchDraft();
       enterInspectedSeatEdit(target);
     }
   } finally {

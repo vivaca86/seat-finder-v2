@@ -343,8 +343,10 @@ function propertyPlacement(layout, selection, changes, edit) {
     const resized = changes.width !== undefined || changes.height !== undefined;
     return fitChosenEdge(items, edit, scene, validate, preserveHandedness ? false : undefined, !resized);
   }
-  const placed = edit.properties?.exactRotation || (changes.rotation === undefined && changes.worktopShear === undefined) ? { items } : snapWorkstation(items, {
-    snapDistance: edit.snapDistance, turnTolerance: 10, allowMirror: edit.properties?.flipped === undefined
+  const rotationStep = edit.properties?.rotationStep;
+  const placed = rotationStep === "exact" || (changes.rotation === undefined && changes.worktopShear === undefined) ? { items } : snapWorkstation(items, {
+    snapDistance: edit.snapDistance, turnTolerance: rotationStep === "snap" ? 15.001 : 10,
+    fullJointsOnly: rotationStep === "snap", allowMirror: rotationStep !== "snap" && edit.properties?.flipped === undefined
   }, scene, validate);
   return { ...placed, error: placed.seam ? "" : validate(placed.items) };
 }
@@ -507,7 +509,8 @@ function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
   const edgeMessage = edgeFit && !invalidEdgeDimensions(edit) && (!edgeFit.targetId ? edgeHint :
     placement?.choices > 1 ? `모서리 맞춤 · 방향 ${edgeFit.choice % placement.choices + 1}/${placement.choices}` : "");
   const addHint = desk && edit.action === "add" && edit.point;
-  const rotationHint = edit.properties?.exactRotation ? `${Number(edit.properties.rotation.toFixed(1))}° 회전 미리보기 · 적용을 누르면 저장됩니다.` : "";
+  const rotationHint = edit.properties?.rotationStep && !seam ?
+    `${Number(edit.properties.rotation.toFixed(1))}° 회전 미리보기 · 적용을 누르면 저장됩니다.` : "";
   const rearMessage = rear && (placement?.error || (seam ? worktopModes[edit.rearShape].matched :
     availableEdges?.length ? "파란 가장자리나 그 옆의 빈칸을 누르세요." :
     workstationEdgeGuides?.pending ? "상판이 맞는 곳을 찾고 있습니다." :
@@ -914,13 +917,19 @@ function openLayoutProperties(quick = false) {
   if (!quick) layoutUI["rotate-left"].focus({ preventScroll: true });
 }
 
-function setLayoutRotation(rotation, exact = false) {
+function setLayoutRotation(rotation, rotationStep) {
   const draft = state.layoutEdit?.properties;
   if (!draft || state.busy || !seatSync.canEdit) return;
   const angle = (rotation % 360 + 540) % 360 - 180;
-  draft.rotation = exact ? angle : Math.round(angle * 10) / 10;
-  draft.exactRotation = exact;
+  draft.rotation = rotationStep ? angle : Math.round(angle * 10) / 10;
+  draft.rotationStep = rotationStep;
   renderPins();
+}
+
+function touchRotationClick(event) {
+  if (event.pointerType) return event.pointerType === "touch" || event.pointerType === "pen";
+  // The touch-toolbar fallback forwards a tap with button.click().
+  return event.isTrusted ? matchMedia("(pointer: coarse)").matches : navigator.maxTouchPoints > 0;
 }
 
 function rotationBearing(event, frame) {
@@ -948,7 +957,7 @@ function bindLayoutRotation() {
     const bearing = rotationBearing(event, frame);
     if (bearing === null) return null;
     const start = edit.properties ? edit.properties.rotation : edit.heading;
-    const exact = edit.properties?.exactRotation;
+    const rotationStep = edit.properties?.rotationStep;
     const snapDistance = edit.snapDistance, offset = pivot.rotation - bearing;
     const origin = { x: event.clientX, y: event.clientY };
     let moved = false;
@@ -970,7 +979,7 @@ function bindLayoutRotation() {
         if (operation() !== token) return;
         if (edit.properties) {
           edit.properties.rotation = start;
-          edit.properties.exactRotation = exact;
+          edit.properties.rotationStep = rotationStep;
         } else edit.heading = start;
         edit.snapDistance = snapDistance;
         renderPins();
@@ -1054,10 +1063,10 @@ function updateLayoutObjects(layout, edit, action, properties) {
     if (selectedDeskGroup(selected, layout.groups)?.id !== properties.groupId) {
       return { error: "책상 묶음의 구성이 바뀌었습니다. 다시 선택해 주세요." };
     }
-    const placement = rotateDeskGroup(withWorkstationSeats(layout, selected), deskGroupCenter(selected, properties.rotation), properties.flipped);
-    const error = layoutPlacementError(placement, layout);
+    if (!properties.rotation && !properties.flipped) return { selected: edit.selected };
+    const { items, error } = deskGroupRotationPlacement(layout, selected, properties, edit.snapDistance);
     if (error) return { error };
-    storeLayoutPlacement(layout, placement);
+    storeLayoutPlacement(layout, items);
     return { selected: edit.selected };
   }
   if (action === "remove") {
@@ -1295,12 +1304,13 @@ function bindLayoutEditor() {
     renderPins();
   });
   for (const [key, degrees] of [["turn-left", -30], ["turn-right", 30]]) {
-    layoutUI[key].addEventListener("click", () => {
+    layoutUI[key].addEventListener("click", event => {
       const edit = state.layoutEdit;
       if (state.busy || edit?.action !== "add" || edit.adding !== "desk") return;
       const preview = visibleLayoutPlacement()?.items[0]?.object;
       const base = preview ?? newWorkstation(mapView.plan.toBoard(mapView.center), activeFloorParts(), edit);
-      edit.heading = signedDegrees((edit.heading ?? base.rotation) + degrees);
+      const heading = touchRotationClick(event) ? base.rotation : (edit.heading ?? base.rotation);
+      edit.heading = signedDegrees(heading + degrees);
       edit.snapDistance = layoutSnapDistance(true);
       renderPins();
     });
@@ -1328,7 +1338,7 @@ function bindLayoutEditor() {
   layoutUI.cancel.addEventListener("click", cancelLayoutAction);
   layoutUI["cancel-size"].addEventListener("click", cancelLayoutAction);
   layoutUI["edit-size"].addEventListener("click", () => openLayoutProperties());
-  inspector.rotate.addEventListener("click", () => {
+  inspector.rotate.addEventListener("click", event => {
     if (!seatSync.canEdit || state.busy || !state.layoutEdit || inspector.rotate.hidden) return;
     const edit = state.layoutEdit;
     if (edit.edgeFit) {
@@ -1338,7 +1348,12 @@ function bindLayoutEditor() {
     openLayoutProperties(true);
     const draft = state.layoutEdit.properties;
     if (!draft) return;
-    setLayoutRotation(draft.rotation + 30, true);
+    const snap = touchRotationClick(event) && (draft.groupId ?
+      selectedLayoutItems().some(item => item.object.shape === "joined-workstation") : layoutUI.shape.value === "joined-workstation");
+    const preview = snap ? visibleLayoutPlacement() : null;
+    const rotation = preview?.anchor?.rotation ?? draft.rotation;
+    edit.snapDistance = layoutSnapDistance(true);
+    setLayoutRotation(rotation + 30, snap ? "snap" : "exact");
     inspector.rotate.focus({ preventScroll: true });
   });
   inspector.edge.addEventListener("click", () => {
@@ -1359,7 +1374,8 @@ function bindLayoutEditor() {
     if (!draft) return;
     if (draft.groupId) {
       if (!draft.rotation && !draft.flipped) return cancelLayoutAction();
-      saveLayoutChange("rotate-group", { groupId: draft.groupId, rotation: draft.rotation, flipped: draft.flipped });
+      saveLayoutChange("rotate-group", { groupId: draft.groupId, rotation: draft.rotation, flipped: draft.flipped,
+        rotationStep: draft.rotationStep });
       return;
     }
     const properties = layoutPropertyChanges(draft);

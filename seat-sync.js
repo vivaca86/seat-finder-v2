@@ -337,11 +337,13 @@ async function submitEditorPassword(event) {
 
 function receiveSeatSync({ status, records }) {
   if (status === "ready") Object.assign(seatSync, { lastReceivedAt: new Date(), waitingForServer: false });
-  for (const [floor, record] of records) {
-    const current = seatSync.records.get(floor);
-    if (current && current.revision > record.revision) records.set(floor, current);
+  const previous = seatSync.records;
+  const next = new Map(records);
+  for (const [floor, record] of previous) {
+    const current = next.get(floor);
+    if (current ? current.revision < record.revision : status !== "ready") next.set(floor, record);
   }
-  Object.assign(seatSync, { status, records });
+  Object.assign(seatSync, { status, records: next });
   renderUpdatedSeatData();
   renderSeatSync();
 }
@@ -529,7 +531,70 @@ function bindEditorAccess() {
   });
 }
 
-async function startSeatSync() {
+const seatStoreUrl = "./cloud-store.js?v=shared-undo-1";
+let seatStoreLoadFailed = false, seatStoreConnecting = false;
+let floorSubscription = null, seatRetryTimer = null, seatRetryDelay = 1000;
+
+async function loadSeatStore() {
+  if (!seatStoreLoadFailed) return import(seatStoreUrl);
+  // An ESM document remembers a failed import, including failures in the SDK's static imports.
+  // A same-origin frame gives the complete dependency graph a new module map without resetting the page.
+  const frame = document.createElement("iframe");
+  frame.hidden = true;
+  frame.title = "좌석 데이터 연결";
+  const loaded = new Promise((resolve, reject) => { frame.onload = resolve; frame.onerror = reject; });
+  frame.srcdoc = '<!doctype html><script>window.loadSeatModule = url => import(url);</script>';
+  document.body.append(frame);
+  try {
+    await loaded;
+    return await frame.contentWindow.loadSeatModule(new URL(seatStoreUrl, document.baseURI).href);
+  } catch (error) {
+    frame.remove();
+    throw error;
+  }
+}
+
+function scheduleSeatRetry() {
+  if (seatRetryTimer !== null || !navigator.onLine) return;
+  seatRetryTimer = setTimeout(connectSeatStore, seatRetryDelay);
+  seatRetryDelay = Math.min(seatRetryDelay * 2, 30000);
+}
+
+async function connectSeatStore() {
+  clearTimeout(seatRetryTimer);
+  seatRetryTimer = null;
+  if (floorSubscription || seatStoreConnecting) return;
+  if (!navigator.onLine) {
+    receiveSeatSync({ status: "offline", records: seatSync.records });
+    return;
+  }
+  seatStoreConnecting = true;
+  const subscription = {};
+  try {
+    seatSync.store ??= await loadSeatStore();
+    floorSubscription = subscription;
+    subscription.stop = seatSync.store.watchLayouts(snapshot => {
+      if (floorSubscription !== subscription) return;
+      if (snapshot.status === "unavailable") {
+        floorSubscription = null;
+        subscription.stop?.();
+        scheduleSeatRetry();
+      } else if (snapshot.status === "ready") seatRetryDelay = 1000;
+      receiveSeatSync(snapshot);
+    });
+    // A test adapter or cached source can notify synchronously while subscribing.
+    if (floorSubscription !== subscription) subscription.stop?.();
+  } catch {
+    floorSubscription = null;
+    if (!seatSync.store) seatStoreLoadFailed = true;
+    receiveSeatSync({ status: "unavailable", records: seatSync.records });
+    scheduleSeatRetry();
+  } finally {
+    seatStoreConnecting = false;
+  }
+}
+
+function startSeatSync() {
   bindFloorRecovery();
   bindEditorAccess();
   syncUI.open.addEventListener("click", () => openSeatSync());
@@ -538,12 +603,5 @@ async function startSeatSync() {
   syncUI.backup.addEventListener("click", downloadFloorBackup);
   syncUI.undo.addEventListener("click", () => void undoFloorChange());
   renderSeatSync();
-  try {
-    seatSync.store = await import("./cloud-store.js?v=shared-undo-1");
-    seatSync.store.watchLayouts(receiveSeatSync);
-  } catch {
-    setSeatEditor(false);
-    receiveSeatSync({ status: "unavailable", records: new Map() });
-    return;
-  }
+  void connectSeatStore();
 }
