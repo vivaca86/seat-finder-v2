@@ -7,7 +7,7 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=rear-worktop-1">
+  <link rel="stylesheet" href="styles.css?v=editor-workspace-1">
   <script defer src="workstations.js?v=lobby-guide-1"></script>
   <script defer src="desk-placement.js?v=rear-worktop-1"></script>
   <script defer src="floor-objects.js?v=lobby-guide-1"></script>
@@ -18,13 +18,13 @@
   <script defer src="assets/floor-worktops.js"></script>
   <script defer src="map-view.js?v=rear-worktop-1"></script>
   <script defer src="desk-groups.js?v=rear-worktop-1"></script>
-  <script defer src="layout-editor.js?v=rear-worktop-1"></script>
-  <script defer src="seat-sync.js?v=lobby-guide-1"></script>
+  <script defer src="layout-editor.js?v=editor-workspace-1"></script>
+  <script defer src="seat-sync.js?v=editor-workspace-1"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
   <script defer src="batch-entry.js"></script>
   <script defer src="photo-review.js?v=lobby-guide-1"></script>
-  <script defer src="seat-inspector.js?v=search-context-1"></script>
-  <script defer src="app.js?v=search-context-1"></script>
+  <script defer src="seat-inspector.js?v=editor-workspace-1"></script>
+  <script defer src="app.js?v=editor-workspace-1"></script>
 </head>
 <body data-mode="find">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -73,6 +73,10 @@
             </div>
           </div>
         </section>
+        <div id="editor-workspace-nav" role="group" aria-label="편집 모드" hidden>
+          <button type="button" id="register-tab" aria-pressed="true" aria-controls="register-panel">좌석 등록</button>
+          <button type="button" id="layout-toggle" aria-pressed="false" aria-controls="layout-toolbar">도면 편집</button>
+        </div>
         <div class="sheet-heading">
           <p class="seat-context"><span aria-hidden="true"></span><span id="app-seat-context">층별 도면</span></p>
           <div class="seat-identity">
@@ -83,20 +87,9 @@
         <div class="editor-controls">
           <h2 id="map-title" hidden>좌석 점 추가</h2>
           <strong id="map-seat-code" class="sr-only" aria-live="polite" hidden></strong>
+          <p id="editor-seat-guide" class="editor-guide" hidden>도면에서 좌석 점을 눌러 번호를 등록하세요.</p>
           <div class="map-header-actions">
             <button type="button" class="button button-outline map-action" id="batch-open" aria-haspopup="dialog" hidden>연속 등록</button>
-            <button type="button" class="button button-outline map-action" id="layout-toggle" aria-expanded="false" aria-controls="layout-toolbar" hidden>도면 편집</button>
-            <button type="button" class="button button-outline map-action" id="sync-undo" title="이 층의 마지막 변경 되돌리기" hidden>되돌리기</button>
-            <details class="editor-more" id="editor-more" hidden>
-              <summary class="button button-outline map-action">더보기</summary>
-              <div class="editor-more-panel">
-                <button type="button" class="button button-outline map-action" id="photo-open" aria-controls="photo-tools" aria-expanded="false" hidden>사진으로 수정</button>
-                <div class="map-spot-actions" id="spot-tools" role="group" aria-label="좌석 점 관리" hidden>
-                  <button type="button" class="button button-outline map-action" id="start-spot">좌석 점 추가</button>
-                  <button type="button" class="button button-outline map-action" id="start-spot-removal">좌석 점 삭제</button>
-                </div>
-              </div>
-            </details>
             <div class="map-spot-actions" id="spot-actions" role="group" aria-label="선택한 좌석 점" hidden>
               <button type="button" class="button button-primary map-action" id="save-spot" disabled>이 위치에 추가</button>
               <button type="button" class="button button-outline map-action" id="cancel-spot">취소</button>
@@ -130,28 +123,16 @@
             <p class="field-message" id="photo-message" role="status"></p>
           </div>
           <div class="layout-toolbar" id="layout-toolbar" hidden>
+            <div class="layout-row" id="layout-quick-add">
+              <button type="button" class="button button-primary map-action" id="layout-quick-desk">책상 추가</button>
+              <button type="button" class="button button-outline map-action" id="layout-quick-rear">뒤 상판 추가</button>
+            </div>
             <div class="layout-row" id="layout-selection" hidden>
               <strong id="layout-selection-label" aria-live="polite"></strong>
               <button type="button" class="button button-outline map-action" id="layout-move"><svg class="app-icon" aria-hidden="true"><use href="#i-move"></use></svg>이동</button>
               <button type="button" class="button button-outline map-action" id="app-rotate" hidden><svg class="app-icon" aria-hidden="true"><use href="#i-turn"></use></svg>30° 회전</button>
               <button type="button" class="button button-outline map-action" id="app-edge" hidden><svg class="app-icon" aria-hidden="true"><use href="#i-snap"></use></svg>모서리 맞춤</button>
             </div>
-            <details id="app-layout-more" open>
-              <summary>기타 편집 도구</summary>
-              <div class="layout-row" id="layout-add-tools">
-                <select id="layout-kind" aria-label="추가할 도면 요소"></select>
-                <button type="button" class="button button-outline map-action" id="layout-add">추가</button>
-                <button type="button" class="button button-outline map-action" id="layout-region" aria-pressed="false">영역 선택</button>
-                <button type="button" class="button button-outline map-action" id="layout-individual" aria-pressed="false">묶음 선택</button>
-              </div>
-              <div class="layout-row" id="app-selection-options" hidden>
-                <button type="button" class="button button-outline map-action" id="layout-edit-size" aria-controls="layout-properties">크기·회전</button>
-                <button type="button" class="button button-outline map-action" id="layout-group" hidden>책상·좌석 묶기</button>
-                <button type="button" class="button button-outline map-action" id="layout-ungroup" hidden>묶음 해제</button>
-                <button type="button" class="button button-outline map-action layout-delete" id="layout-remove">삭제</button>
-                <button type="button" class="text-button selection-clear" id="layout-clear">선택 해제</button>
-              </div>
-            </details>
             <div class="layout-row" id="layout-edge-tools" hidden>
               <button type="button" class="button button-outline map-action" id="layout-snap-edge" aria-pressed="false">모서리 맞춤</button>
               <button type="button" class="button button-outline map-action" id="layout-snap-next" hidden>다른 방향</button>
@@ -174,6 +155,7 @@
             <div class="layout-row" id="layout-step" hidden>
               <span id="layout-step-label"></span>
               <div class="layout-row" id="layout-rear-tools" hidden>
+                <select id="layout-rear-shape" aria-label="책상 뒤 상판 모양"><option value="worktop-end">직선형</option><option value="rounded-worktop-return">코너형</option></select>
                 <button type="button" class="button button-outline map-action" id="layout-rear-next">다음 뒷변</button>
                 <label for="layout-rear-repeat"><input type="checkbox" id="layout-rear-repeat">계속 추가</label>
               </div>
@@ -214,18 +196,42 @@
             </div>
             <p class="field-message register-message" id="register-message" role="status" hidden></p>
           </section>
-          <div class="admin-actions">
-            <button type="button" class="text-button" id="sync-open" aria-haspopup="dialog" hidden>백업·이전</button>
-          </div>
+          <details class="editor-more" id="editor-more" hidden>
+            <summary>편집 도구</summary>
+            <div class="editor-more-panel">
+              <div id="app-layout-more" hidden>
+                <div class="layout-row" id="layout-add-tools">
+                  <select id="layout-kind" aria-label="추가할 도면 요소"></select>
+                  <button type="button" class="button button-outline map-action" id="layout-add">추가</button>
+                  <button type="button" class="button button-outline map-action" id="layout-region" aria-pressed="false">영역 선택</button>
+                  <button type="button" class="button button-outline map-action" id="layout-individual" aria-pressed="false">묶음 선택</button>
+                </div>
+                <div class="layout-row" id="app-selection-options" hidden>
+                  <button type="button" class="button button-outline map-action" id="layout-edit-size" aria-controls="layout-properties">크기·회전</button>
+                  <button type="button" class="button button-outline map-action" id="layout-group" hidden>책상·좌석 묶기</button>
+                  <button type="button" class="button button-outline map-action" id="layout-ungroup" hidden>묶음 해제</button>
+                  <button type="button" class="button button-outline map-action layout-delete" id="layout-remove">삭제</button>
+                  <button type="button" class="text-button selection-clear" id="layout-clear">선택 해제</button>
+                </div>
+              </div>
+              <button type="button" class="button button-outline map-action" id="photo-open" aria-controls="photo-tools" aria-expanded="false" hidden>사진으로 수정</button>
+              <div class="map-spot-actions" id="spot-tools" role="group" aria-label="좌석 점 관리" hidden>
+                <button type="button" class="button button-outline map-action" id="start-spot">좌석 점 추가</button>
+                <button type="button" class="button button-outline map-action" id="start-spot-removal">좌석 점 삭제</button>
+              </div>
+              <button type="button" class="button button-outline map-action" id="sync-undo" title="이 층의 마지막 변경 되돌리기" hidden>되돌리기</button>
+              <button type="button" class="button button-outline map-action" id="sync-open" aria-haspopup="dialog" hidden>백업·복구</button>
+            </div>
+          </details>
         </div>
         <div id="app-secondary">
           <section id="app-nearby-section" class="nearby-section" aria-labelledby="nearby-title" hidden>
             <h3 id="nearby-title">주변 좌석</h3><div id="app-nearby"></div>
           </section>
-          <section class="panel secondary-panel" id="registered-panel" aria-labelledby="registered-title" hidden>
-            <div class="registered-heading"><h2 id="registered-title">등록된 좌석</h2><span class="seat-count" id="registered-count">0석</span></div>
+          <details class="panel secondary-panel" id="registered-panel" hidden>
+            <summary class="registered-heading"><span id="registered-title">등록된 좌석</span><span class="seat-count" id="registered-count">0석</span></summary>
             <div id="registered-list"></div>
-          </section>
+          </details>
         </div>
         <span class="map-coverage" id="map-coverage" hidden></span>
         <div class="map-footer" id="map-footer" hidden>
@@ -280,7 +286,7 @@
     <p class="field-message" id="editor-connection" role="status" hidden></p>
     <form id="editor-form" novalidate hidden>
       <label class="sr-only" for="editor-password">비밀번호</label>
-      <input id="editor-password" type="password" placeholder="비밀번호 입력" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" aria-describedby="editor-message" required autofocus>
+      <input id="editor-password" type="password" inputmode="numeric" placeholder="비밀번호 입력" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" aria-describedby="editor-message" required autofocus>
       <p class="field-message" id="editor-message" role="status" hidden></p>
       <div class="form-actions">
         <button type="submit" class="button button-primary" id="editor-submit" disabled>편집 시작</button>

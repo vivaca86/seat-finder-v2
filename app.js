@@ -447,6 +447,59 @@ function hasActiveEditorTool() {
   return Boolean(state.draft || state.spotEdit || state.layoutEdit || state.batch || state.photoEdit);
 }
 
+function canLeaveSeatDraft() {
+  const draft = state.draft;
+  if (!draft) return true;
+  const original = draft.original;
+  return Boolean(original && !state.confirming && !draft.pickedSpot && original.zone === draft.zone &&
+    ui.register.value === original.code.slice(original.zone.length));
+}
+
+function renderEditorNavigation() {
+  const editing = state.mode === "register" && seatSync.canEdit;
+  const layout = state.layoutEdit;
+  const tool = Boolean(state.spotEdit || state.batch || state.photoEdit || layout?.action || layout?.properties);
+  const locked = tool || !canLeaveSeatDraft();
+  const nav = byId("editor-workspace-nav");
+  nav.hidden = !editing || tool || Boolean(state.draft && !state.draft.id);
+  const registerTab = byId("register-tab");
+  registerTab.setAttribute("aria-pressed", String(!layout));
+  layoutUI.toggle.setAttribute("aria-pressed", String(Boolean(layout)));
+  registerTab.disabled = layoutUI.toggle.disabled = state.busy || locked;
+  ui.mode.disabled = state.busy || (editing && locked);
+  byId("guide-title").textContent = editing ? "편집할 층" : "층별 안내";
+  byId("editor-seat-guide").hidden = !editing || Boolean(layout || tool || state.draft);
+  ui.editorMore.hidden = !editing || Boolean(state.draft || state.spotEdit || state.photoEdit || layout?.action || layout?.properties);
+  if (ui.editorMore.hidden) ui.editorMore.open = false;
+  document.body.classList.toggle("editor-task-active", editing && Boolean(tool || state.draft));
+}
+
+function switchEditorWorkspace(wantLayout) {
+  if (state.mode !== "register" || !seatSync.canEdit || state.busy || state.spotEdit || state.batch ||
+      state.photoEdit || state.layoutEdit?.action || state.layoutEdit?.properties || !canLeaveSeatDraft() ||
+      Boolean(state.layoutEdit) === wantLayout) return;
+  const seat = inspectorSelection().seat;
+  ui.editorMore.open = false;
+  state.draft = null;
+  state.layoutEdit = null;
+  state.selectedId = seat?.id ?? null;
+  showMessage(ui.registerMessage, "");
+  if (wantLayout) {
+    resetLayoutEditor();
+    const desk = deskForRegistration(seat);
+    if (desk) state.layoutEdit.selected = [{ kind: "desk", id: desk.id }];
+    else if (seat) {
+      const id = claimedSpotId(seat, allSeatSpots());
+      if (id) state.layoutEdit.selected = [{ kind: "seat", id }];
+    }
+  } else if (seat) {
+    editSeat(seat);
+    return;
+  }
+  presentLayoutChange();
+  ui.canvas.focus({ preventScroll: true });
+}
+
 function renderRegister() {
   const { draft, spotEdit, confirming, layoutEdit, batch, photoEdit } = state;
   const editing = state.mode === "register" && seatSync.canEdit;
@@ -457,14 +510,12 @@ function renderRegister() {
   document.body.classList.toggle("is-placing-spot", spotEdit?.mode === "add");
   ui.registerPanel.hidden = state.mode !== "register" || Boolean(layoutEdit || batch || photoEdit) ||
     (!draft && ui.registerMessage.hidden);
-  ui.registeredPanel.hidden = state.mode !== "register" || Boolean(layoutEdit || photoEdit);
+  ui.registeredPanel.hidden = !editing || Boolean(layoutEdit || photoEdit || batch || spotEdit || draft);
   ui.registerHeading.hidden = !draft;
   ui.registerTitle.textContent = confirming ? "삭제 확인" : awaitingSpot ? "좌석 점 지정 필요" : draft?.id ? "좌석 수정" : "번호 입력";
   ui.mapTitle.hidden = !spotEdit;
   ui.mapTitle.textContent = removing ? "좌석 점 삭제" : "좌석 점 추가";
   ui.spotTools.hidden = !editing || hasActiveEditorTool();
-  ui.editorMore.hidden = ui.spotTools.hidden;
-  if (ui.editorMore.hidden) ui.editorMore.open = false;
   ui.spotActions.hidden = !spotEdit;
   ui.saveSpot.disabled = state.busy || !(removing ? removal : spotEdit?.point);
   ui.saveSpot.textContent = removing ? "이 좌석 삭제" : "이 위치에 추가";
@@ -478,6 +529,7 @@ function renderRegister() {
   renderPhotoReview();
   renderFloorUndo();
   if (state.mode === "register") renderSeatInspector();
+  renderEditorNavigation();
   ui.registerForm.hidden = !draft || confirming;
   ui.confirm.hidden = !confirming;
   if (!draft) return;
@@ -564,6 +616,7 @@ function changeMode(mode, selectedSeat = null) {
   pendingSeatSearch = null;
   sheetExpanded = false;
   state.mode = mode;
+  if (!registering && seatSync.canEdit) setSeatEditor(false);
   state.draft = null;
   state.spotEdit = null;
   state.layoutEdit = null;
@@ -573,13 +626,13 @@ function changeMode(mode, selectedSeat = null) {
   state.selectedId = previousSeat?.id ?? null;
   state.query = "";
   document.body.dataset.mode = mode;
-  const actionLabel = registering ? "자리 찾기" : "좌석 편집";
+  const actionLabel = registering ? "편집 종료하고 자리 찾기로 돌아가기" : "좌석 편집";
   ui.mode.setAttribute("aria-label", actionLabel);
   ui.mode.title = actionLabel;
   if (registering) ui.mode.removeAttribute("aria-haspopup");
   else ui.mode.setAttribute("aria-haspopup", "dialog");
-  ui.modeLabel.textContent = registering ? "자리 찾기" : "편집";
-  ui.mode.querySelector(".icon").className = `icon ${registering ? "icon-search" : "icon-lock"}`;
+  ui.modeLabel.textContent = registering ? "편집 종료" : "편집";
+  ui.mode.querySelector(".icon").className = `icon ${registering ? "icon-close" : "icon-lock"}`;
   ui.searchForm.hidden = registering;
   ui.registerPageTitle.hidden = !registering;
   ui.registeredPanel.hidden = !registering;
@@ -721,6 +774,7 @@ function setBusy(value) {
   renderBatchEntry();
   renderPhotoReview();
   renderSeatSync();
+  renderEditorNavigation();
 }
 
 function removableSpot(draft) {
@@ -851,8 +905,10 @@ ui.mode.addEventListener("click", () => {
   if (state.mode === "register") changeMode("find");
   else requestEditorEntry();
 });
-ui.editorMore.addEventListener("click", event => {
-  if (event.target.closest("button")) ui.editorMore.open = false;
+ui.editorMore.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !ui.editorMore.open) return;
+  ui.editorMore.open = false;
+  ui.editorMore.querySelector("summary").focus({ preventScroll: true });
 });
 ui.floorToggle.addEventListener("click", () => setFloorMenu(ui.floorList.hidden));
 ui.floorPicker.addEventListener("keydown", event => {
@@ -876,7 +932,6 @@ ui.floorPicker.addEventListener("focusout", event => {
 });
 document.addEventListener("pointerdown", event => {
   if (!ui.floorList.hidden && !ui.floorPicker.contains(event.target)) setFloorMenu(false);
-  if (ui.editorMore.open && !ui.editorMore.contains(event.target)) ui.editorMore.open = false;
 });
 
 function hasLongerSeatCode(query) {
@@ -987,7 +1042,10 @@ ui.register.addEventListener("compositionend", updateRegisterNumber);
 ui.registerPrefix.addEventListener("change", () => {
   clearRegisterMessage();
   setDraftZone(ui.registerPrefix.value);
+  renderEditorNavigation();
 });
+ui.register.addEventListener("input", renderEditorNavigation);
+ui.register.addEventListener("compositionend", renderEditorNavigation);
 ui.cancelEdit.addEventListener("click", () => closeDraft());
 
 function storeSeatNumber(layout, draft, code, zone, id) {

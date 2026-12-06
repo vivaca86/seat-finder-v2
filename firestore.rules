@@ -12,7 +12,8 @@ service cloud.firestore {
 
     function hasEditorGrant(uid) {
       let grant = /databases/$(database)/documents/seatFinderEditors/$(uid);
-      return exists(grant) && activeEditorKey(get(grant).data.key);
+      return exists(grant) && get(grant).data.issuedAt is timestamp
+        && activeEditorKey(get(grant).data.key);
     }
 
     function canEditSite() {
@@ -36,10 +37,11 @@ service cloud.firestore {
     }
 
     match /seatFinderEditors/{uid} {
-      allow get: if owns(uid);
       allow create, update: if owns(uid)
-        && request.resource.data.keys().hasOnly(['key'])
+        && request.resource.data.keys().hasOnly(['key', 'issuedAt'])
+        && request.resource.data.issuedAt == request.time
         && activeEditorKey(request.resource.data.key);
+      allow delete: if owns(uid);
     }
 
     match /sites/seat-finder/floors/{floor} {

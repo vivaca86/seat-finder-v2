@@ -24,16 +24,30 @@ class Matrix {
   }
 }
 
-const sources = ["workstations.js", "desk-placement.js", "floor-objects.js"].map(file =>
+const sources = ["workstations.js", "desk-placement.js", "floor-objects.js", "layout-editor.js"].map(file =>
   readFileSync(new URL(`../${file}`, import.meta.url), "utf8"));
-const { fit, geom, overlaps, neighbor } = runInNewContext(sources.join("\n") +
-  "\n({ fit: rearWorktopPlacement, geom: deskGeometry, overlaps: deskOutlinesOverlap, neighbor: joinedNeighbor })",
-{ DOMMatrix: Matrix });
+const { fit, geom, overlaps, neighbor, rearFootprintAt } = runInNewContext(sources.join("\n") +
+  "\n({ fit: rearWorktopPlacement, geom: deskGeometry, overlaps: deskOutlinesOverlap, neighbor: joinedNeighbor, rearFootprintAt })",
+{ DOMMatrix: Matrix, document: { getElementById: () => null } });
 const desk = Object.freeze({ id: "a", kind: "desk", shape: "joined-workstation",
   spotId: "chair-a", x: 134, y: 213, width: 21.54, height: 13.27, rotation: 117, worktopShear: -.184 });
 const base = { parts: [desk], spots: [geom(desk).chair] };
 const strip = "worktop-end", corner = "rounded-worktop-return";
 function samePoint(a, b) { assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-8); }
+
+test("tapping inside a proposed rear top selects its nearer wing and empty space selects nothing", () => {
+  const options = shape => [0, 1].map(wing => {
+    const result = fit(desk, wing, shape, base);
+    return { targetId: desk.id, wing, seam: result.seam, footprint: geom(result.object) };
+  });
+  const m = geom(desk).matrix;
+  const point = m.transformPoint({ x: .55, y: -.06 });
+  for (const shape of [strip, corner]) {
+    const choices = options(shape);
+    assert.equal(rearFootprintAt(point, choices).wing, 1);
+    assert.equal(rearFootprintAt(geom(desk).chair, choices), null);
+  }
+});
 
 test("each straight rear strip shares exactly the tapped wing in the desk's affine frame", () => {
   for (let wing = 0; wing < 2; wing++) {

@@ -1,17 +1,16 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-app.js";
 import {
-  browserLocalPersistence, indexedDBLocalPersistence, initializeAuth, onAuthStateChanged, signInAnonymously
+  inMemoryPersistence, initializeAuth, signInAnonymously, signOut
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-auth.js";
 import {
-  collection, doc, getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction,
+  collection, deleteDoc, doc, getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction,
   serverTimestamp, setDoc, startAfter
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { planFloorRestore, planFloorUndo } from "./floor-history.js?v=history-1";
 
-const persistence = [indexedDBLocalPersistence, browserLocalPersistence];
 const app = initializeApp(firebaseConfig, "seat-finder-v2");
-const auth = initializeAuth(app, { persistence });
+const auth = initializeAuth(app, { persistence: inMemoryPersistence });
 const database = getFirestore(app);
 const sharedFloors = collection(database, "sites", "seat-finder", "floors");
 const floorUndo = collection(database, "sites", "seat-finder", "undo");
@@ -27,28 +26,73 @@ export function watchLayouts(notify) {
   }, () => notify({ status: "unavailable", records }));
 }
 
-export function watchEditor(notify) {
-  let stop = null;
-  return onAuthStateChanged(auth, user => {
-    stop?.();
-    stop = null;
-    notify(user ? null : false);
-    if (!user) {
+let editorAttempt = null;
+let clearedUid = null;
+let authQueue = Promise.resolve();
+
+function queueAuth(operation) {
+  const result = authQueue.then(operation);
+  authQueue = result.catch(() => {});
+  return result;
+}
+
+export function disableEditor() {
+  const old = editorAttempt;
+  editorAttempt = null;
+  if (!old) return;
+  // Reuse a tab's anonymous account only when it has no server grant. An
+  // outstanding write or an offline cleanup retires that identity instead.
+  void queueAuth(async () => {
+    if (!old.user || auth.currentUser?.uid !== old.user.uid) return;
+    if (old.denied) {
+      clearedUid = old.user.uid;
       return;
     }
-    const reference = doc(database, "seatFinderEditors", user.uid);
-    stop = onSnapshot(reference, { includeMetadataChanges: true }, snapshot => {
-      if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) notify(snapshot.exists());
-    }, () => notify(false));
-  }, () => notify(false));
+    if (old.grant) {
+      const removed = Promise.resolve().then(() => deleteDoc(old.grant)).then(() => true, () => false);
+      const confirmed = navigator.onLine && await Promise.race([
+        removed, new Promise(resolve => setTimeout(() => resolve(false), 1000))
+      ]);
+      if (confirmed && old.verified) {
+        clearedUid = old.user.uid;
+        return;
+      }
+    }
+    clearedUid = null;
+    await signOut(auth);
+  }).catch(() => {});
 }
 
 export async function enableEditor(token) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-  const key = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
-  await auth.authStateReady();
-  const user = auth.currentUser ?? (await signInAnonymously(auth)).user;
-  await setDoc(doc(database, "seatFinderEditors", user.uid), { key });
+  disableEditor();
+  const attempt = {};
+  editorAttempt = attempt;
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+    const key = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
+    await queueAuth(async () => {
+      await auth.authStateReady();
+      if (editorAttempt !== attempt) return;
+      if (auth.currentUser && auth.currentUser.uid === clearedUid) {
+        attempt.user = auth.currentUser;
+        clearedUid = null;
+        return;
+      }
+      if (auth.currentUser) await signOut(auth);
+      if (editorAttempt === attempt) attempt.user = (await signInAnonymously(auth)).user;
+    });
+    if (editorAttempt !== attempt) return false;
+    attempt.grant = doc(database, "seatFinderEditors", attempt.user.uid);
+    await setDoc(attempt.grant, { key, issuedAt: serverTimestamp() });
+    if (editorAttempt !== attempt) return false;
+    attempt.verified = true;
+    return true;
+  } catch (error) {
+    // The attempt started with either a brand-new or a confirmed cleared UID.
+    attempt.denied = Boolean(attempt.grant) && error.code === "permission-denied";
+    if (editorAttempt === attempt) disableEditor();
+    throw error;
+  }
 }
 
 export function watchFloorUndo(notify) {

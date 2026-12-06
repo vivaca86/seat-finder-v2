@@ -6,9 +6,9 @@ const editorUI = Object.fromEntries([
 ].map(name => [name, document.getElementById(`editor-${name}`)]));
 
 const seatSync = {
-  store: null, canEdit: null, status: "starting", records: new Map(),
+  store: null, canEdit: false, status: "starting", records: new Map(),
   undoRevisions: new Map(), stopUndo: null,
-  legacy: null, unavailableSources: [], busy: false, unlocking: false, editorMessage: ""
+  legacy: null, unavailableSources: [], busy: false, unlocking: false
 };
 
 function syncSearchMessage() {
@@ -185,51 +185,27 @@ function openSeatSync() {
 }
 
 function renderEditorAccess() {
-  const { canEdit, status, unlocking } = seatSync;
-  editorUI.form.hidden = canEdit !== false && !unlocking;
+  const { status, unlocking } = seatSync;
+  editorUI.form.hidden = false;
   editorUI.submit.disabled = unlocking || status !== "ready" || !editorPassword();
 
   let message = "";
   if (status !== "ready") message = syncSearchMessage();
-  else if (canEdit === null || unlocking) message = "편집 권한을 확인하는 중입니다.";
+  else if (unlocking) message = "편집 비밀번호를 확인하는 중입니다.";
   showMessage(editorUI.connection, message);
 }
 
-function editorKey(link) {
-  return new URLSearchParams(link.hash.slice(1)).get("edit");
-}
-
-function takeEditorKeyFromAddress() {
+function clearLegacyEditorAddress() {
   const link = new URL(window.location.href);
-  const key = editorKey(link);
-  if (key === null) return null;
-  link.hash = "";
+  const fragment = new URLSearchParams(link.hash.slice(1));
+  if (!fragment.has("edit")) return;
+  fragment.delete("edit");
+  link.hash = fragment.toString();
   history.replaceState(history.state, "", link);
-  return key;
-}
-
-async function enableSeatEditor(secret) {
-  await seatSync.store.enableEditor(secret);
-  if (seatSync.editorMessage) showMessage(ui.storageMessage, "");
-  seatSync.editorMessage = "";
-  setSeatEditor(true);
-  if (state.mode === "register") showMessage(ui.spotMessage, "편집 연결 완료", "success");
-}
-
-async function connectEditorAddress(key) {
-  if (key === null) return;
-  try {
-    if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error("Invalid editor link");
-    await enableSeatEditor(key);
-    if (state.mode === "find") enterInspectedSeatEdit({ floor: state.floor, id: null });
-  } catch {
-    seatSync.editorMessage = "상단의 편집을 눌러 비밀번호를 입력해 주세요.";
-    showMessage(ui.storageMessage, seatSync.editorMessage, "error");
-  }
 }
 
 function editorPassword() {
-  return editorUI.password.value.normalize("NFKC").toUpperCase().replace(/[\s-]/g, "");
+  return editorUI.password.value.normalize("NFKC").trim();
 }
 
 function clearEditorFormError() {
@@ -239,23 +215,27 @@ function clearEditorFormError() {
 
 async function submitEditorPassword(event) {
   event.preventDefault();
+  const entry = pendingSeatEdit;
   const password = editorPassword();
-  if (seatSync.unlocking || seatSync.status !== "ready" || !password) return;
+  if (!entry || !editorUI.dialog.open || state.mode !== "find" || seatSync.unlocking || seatSync.status !== "ready" || !password) return;
   clearEditorFormError();
   seatSync.unlocking = true;
   renderEditorAccess();
   try {
-    await enableSeatEditor(`password:${password}`);
+    const verified = await seatSync.store.enableEditor(`password:${password}`);
+    if (verified && pendingSeatEdit === entry) completeEditorEntry(entry);
   } catch (error) {
-    if (editorUI.dialog.open) {
+    if (pendingSeatEdit === entry && editorUI.dialog.open) {
       const denied = error.code === "permission-denied";
       if (denied) editorUI.password.setAttribute("aria-invalid", "true");
       showMessage(editorUI.message, denied ? "비밀번호가 맞지 않습니다." : "편집 권한을 연결할 수 없습니다. 다시 시도해 주세요.", "error");
       editorUI.password.focus();
     }
   } finally {
-    seatSync.unlocking = false;
-    renderEditorAccess();
+    if (pendingSeatEdit === entry) {
+      seatSync.unlocking = false;
+      renderEditorAccess();
+    }
   }
 }
 
@@ -267,13 +247,15 @@ function receiveSeatSync({ status, records }) {
   Object.assign(seatSync, { status, records });
   renderUpdatedSeatData();
   renderSeatSync();
-  if (seatSync.editorMessage) showMessage(ui.storageMessage, seatSync.editorMessage, "error");
 }
 
 function setSeatEditor(canEdit) {
   seatSync.canEdit = canEdit;
-  if (canEdit) completeEditorEntry();
-  else if (canEdit === false && !state.busy && state.mode === "register") changeMode("find");
+  if (!canEdit) {
+    seatSync.store?.disableEditor();
+    if (syncUI.dialog.open) syncUI.dialog.close();
+    if (!state.busy && state.mode === "register") changeMode("find");
+  }
   if (canEdit && !seatSync.stopUndo) {
     seatSync.stopUndo = seatSync.store.watchFloorUndo(revisions => {
       seatSync.undoRevisions = revisions;
@@ -409,15 +391,15 @@ async function importLegacySeatData() {
   }
 }
 
-async function startSeatSync() {
-  bindFloorRecovery();
-  syncUI.open.addEventListener("click", () => openSeatSync());
-  syncUI.close.addEventListener("click", () => syncUI.dialog.close());
-  syncUI.import.addEventListener("click", importLegacySeatData);
-  syncUI.backup.addEventListener("click", downloadFloorBackup);
-  syncUI.undo.addEventListener("click", () => void undoFloorChange());
-  editorUI.close.addEventListener("click", () => editorUI.dialog.close());
+function bindEditorAccess() {
+  editorUI.close.addEventListener("click", () => {
+    cancelPendingEditorEntry();
+    editorUI.dialog.close();
+  });
+  editorUI.dialog.addEventListener("cancel", cancelPendingEditorEntry);
   editorUI.dialog.addEventListener("close", () => {
+    if (editorUI.dialog.open) return;
+    cancelPendingEditorEntry();
     editorUI.form.reset();
     clearEditorFormError();
     renderEditorAccess();
@@ -428,17 +410,30 @@ async function startSeatSync() {
     renderEditorAccess();
   });
 
-  const editKey = takeEditorKeyFromAddress();
+  clearLegacyEditorAddress();
+  window.addEventListener("hashchange", clearLegacyEditorAddress);
+  window.addEventListener("pagehide", () => {
+    cancelPendingEditorEntry();
+    if (editorUI.dialog.open) editorUI.dialog.close();
+    if (seatSync.canEdit) setSeatEditor(false);
+  });
+}
+
+async function startSeatSync() {
+  bindFloorRecovery();
+  bindEditorAccess();
+  syncUI.open.addEventListener("click", () => openSeatSync());
+  syncUI.close.addEventListener("click", () => syncUI.dialog.close());
+  syncUI.import.addEventListener("click", importLegacySeatData);
+  syncUI.backup.addEventListener("click", downloadFloorBackup);
+  syncUI.undo.addEventListener("click", () => void undoFloorChange());
   renderSeatSync();
   try {
-    seatSync.store = await import("./cloud-store.js?v=floor-recovery-1");
+    seatSync.store = await import("./cloud-store.js?v=editor-entry-1");
     seatSync.store.watchLayouts(receiveSeatSync);
-    seatSync.store.watchEditor(setSeatEditor);
   } catch {
     setSeatEditor(false);
     receiveSeatSync({ status: "unavailable", records: new Map() });
     return;
   }
-  window.addEventListener("hashchange", () => void connectEditorAddress(takeEditorKeyFromAddress()));
-  await connectEditorAddress(takeEditorKeyFromAddress() ?? editKey);
 }

@@ -65,12 +65,13 @@ function inspectorSelection() {
 
 function showSheetSecondary(hasContent) {
   const mobile = smallScreen.matches;
-  const expanded = !mobile || sheetExpanded;
+  const finding = state.mode === "find";
+  const expanded = !finding || !mobile || sheetExpanded;
   inspector.secondary.hidden = !hasContent || !expanded;
-  inspector["sheet-grip"].hidden = !mobile || !hasContent;
+  inspector["sheet-grip"].hidden = !finding || !mobile || !hasContent;
   inspector["sheet-grip"].setAttribute("aria-expanded", String(hasContent && expanded));
   inspector["sheet-grip"].setAttribute("aria-label", expanded ? "추가 정보 접기" : "추가 정보 펼치기");
-  document.body.classList.toggle("is-sheet-expanded", mobile && hasContent && expanded);
+  document.body.classList.toggle("is-sheet-expanded", finding && mobile && hasContent && expanded);
 }
 
 function renderSeatInspector() {
@@ -136,26 +137,43 @@ function enterInspectedSeatEdit({ floor, id }) {
   } else if (!allSeatSpots().length) {
     resetLayoutEditor();
     presentLayoutChange();
-    layoutUI.add.focus({ preventScroll: true });
+    layoutUI["quick-desk"].focus({ preventScroll: true });
   }
 }
 
 function requestEditorEntry() {
   if (state.mode !== "find" || state.busy || editorUI.dialog.open) return;
-  const target = { floor: state.floor, id: state.selectedId };
-  if (seatSync.canEdit === true) return enterInspectedSeatEdit(target);
-  pendingSeatEdit = target;
+  cancelPendingEditorEntry();
+  if (seatSync.canEdit) setSeatEditor(false);
+  pendingSeatEdit = { floor: state.floor, id: state.selectedId };
+  editorUI.form.reset();
+  clearEditorFormError();
   renderEditorAccess();
   editorUI.dialog.showModal();
-  if (!editorUI.form.hidden) editorUI.password.focus();
+  editorUI.password.focus();
 }
 
-function completeEditorEntry() {
-  if (!seatSync.canEdit || !editorUI.dialog.open || !pendingSeatEdit) return;
-  const target = pendingSeatEdit;
+function cancelPendingEditorEntry() {
+  if (!pendingSeatEdit) return;
   pendingSeatEdit = null;
-  editorUI.dialog.close();
-  enterInspectedSeatEdit(target);
+  seatSync.unlocking = false;
+  seatSync.store?.disableEditor();
+}
+
+function completeEditorEntry(target) {
+  if (target !== pendingSeatEdit || !editorUI.dialog.open || state.mode !== "find" || state.floor !== target.floor) {
+    if (target === pendingSeatEdit) cancelPendingEditorEntry();
+    return;
+  }
+  pendingSeatEdit = null;
+  seatSync.unlocking = false;
+  try {
+    setSeatEditor(true);
+    editorUI.dialog.close();
+    enterInspectedSeatEdit(target);
+  } finally {
+    if (state.mode !== "register") setSeatEditor(false);
+  }
 }
 
 function bindSeatInspector() {
@@ -175,10 +193,5 @@ function bindSeatInspector() {
     const point = selectedFindLocation();
     if (point && mapView.isFloorOverview) mapView.focusSeatDetail(point);
     else mapView.fit();
-  });
-  editorUI.dialog.addEventListener("close", () => {
-    if (editorUI.dialog.open || !pendingSeatEdit) return;
-    pendingSeatEdit = null;
-    ui.mode.focus({ preventScroll: true });
   });
 }
