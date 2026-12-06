@@ -74,8 +74,8 @@ test("unequal compatible ends divide at the actual desk joint and reflect the di
   const neighborDesk = neighbor({ ...desk, id: "b" }, desk, 0, 1);
   const g = geom(neighborDesk), hub = g.joints[0][1], [front, tip] = g.joints[3];
   const vx = tip.x - hub.x, vy = tip.y - hub.y, wx = front.x - tip.x, wy = front.y - tip.y;
-  const k = .06 / (vx * wy - vy * wx);
-  // Stretch this short edge by 6% while keeping its shared rear partition fixed.
+  const k = .25 / (vx * wy - vy * wx);
+  // Stretch this short edge by 25% while keeping its shared rear partition fixed.
   const linear = new Matrix([1 - k * wx * vy, -k * wy * vy, k * wx * vx, 1 + k * wy * vx, 0, 0]);
   const transform = new Matrix().translate(hub.x, hub.y).multiply(linear).translate(-hub.x, -hub.y);
   const other = workstationFromMatrix(neighborDesk, transform.multiply(g.matrix));

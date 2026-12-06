@@ -201,14 +201,12 @@ function adjoiningEnd(end, parts) {
   const gap = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
   let match = null;
   for (const part of parts) {
-    if (part.shape !== "joined-workstation" || part === end.target || part.id === end.target.id) continue;
+    if (part.shape !== "joined-workstation" || part === end.target || (part.id && part.id === end.target.id)) continue;
     const other = shortEnd(part, end.wing === 2 ? 3 : 2);
     // Back-to-back desks share the partition, not merely a corner. At the
     // tip their short faces must continue in opposite directions on one line.
     if (gap(end.hub, other.hub) > .025 || gap(end.rear, other.rear) > .025) continue;
-    const left = gap(end.front, end.rear), right = gap(other.front, other.rear);
-    if (Math.min(left, right) < .9 * Math.max(left, right) ||
-        distanceToDeskJoint(end.rear, [end.front, other.front]) > .025) continue;
+    if (distanceToDeskJoint(end.rear, [end.front, other.front]) > .025) continue;
     if (match) return null;
     match = other;
   }
@@ -237,8 +235,9 @@ function endPanel(target, wing, double, parts) {
 
 function rearWorktopPlacement(target, wing, shape, scene) {
   const end = shape === "desk-end-single" || shape === "desk-end-double";
-  if (target?.kind !== "desk" || target.shape !== "joined-workstation" ||
-      (end ? wing !== 2 && wing !== 3 : (wing !== 0 && wing !== 1) || (shape !== "worktop-end" && shape !== "rounded-worktop-return"))) {
+  const rear = shape === "worktop-end" || shape === "rounded-worktop-return";
+  const validWing = (end && (wing === 2 || wing === 3)) || (rear && (wing === 0 || wing === 1));
+  if (target?.kind !== "desk" || target.shape !== "joined-workstation" || !validWing) {
     return { error: end ? "곡면 책상의 짧은 끝을 선택하세요." : "곡면 책상의 뒷변을 선택하세요." };
   }
   const panel = end ? endPanel(target, wing, shape === "desk-end-double", scene.parts) : rearPanel(target, wing, shape);
