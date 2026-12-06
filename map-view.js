@@ -134,7 +134,7 @@ class MapView {
     const current = this.touchSeatAt(floorPoint);
     if (!current || current.kind !== hit.kind || current.point.id !== hit.point.id ||
         current.point.x !== hit.point.x || current.point.y !== hit.point.y) return;
-    if (hit.kind === "registered") this.selectMarker(hit.point.id);
+    if (hit.kind === "registered") this.selectMarker(hit.point.id, "touch");
     else this.pick(current.point, "touch");
   }
 
@@ -525,7 +525,7 @@ class MapView {
         const point = this.toFloor(end);
         if (event.pointerType !== "touch") {
           const numbered = this.numberAt(point);
-          if (numbered) this.selectMarker(numbered.id);
+          if (numbered) this.selectMarker(numbered.id, event.pointerType);
           else this.pick(point, event.pointerType);
         }
         else if (touchStart && Math.hypot(end.x - this.downPoint.x, end.y - this.downPoint.y) <= 10) {
@@ -583,7 +583,7 @@ class MapView {
           node.type = "button";
           node.dataset.seatId = point.id;
           node.tabIndex = -1;
-          node.addEventListener("click", () => this.selectMarker(point.id));
+          node.addEventListener("click", event => this.selectMarker(point.id, event.detail ? event.pointerType || "mouse" : "keyboard"));
         }
         const label = document.createElement("span");
         label.className = "marker-label";

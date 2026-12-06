@@ -109,7 +109,7 @@ test("only a blank tap in ordinary registration dismisses the open number draft"
   view.seatTargetAt = () => null;
   view.pick = runInNewContext(app.slice(app.indexOf("function pickSeatLocation("), app.indexOf("function editSeat(")) +
     "\npickSeatLocation", { state, seatSync, mapView: view, closeDraft: () => { state.draft = null; },
-    pickLayoutLocation() {}, pickPhotoPoint() {}, previewSpot() {} });
+    pickLayoutLocation() {}, pickPhotoPoint() {}, previewSpot() {}, deskSeatAt: () => null });
   function tap(pointer) {
     send("pointerdown", canvas, 50, 1, pointer);
     send("pointerup", canvas, 50, 1, pointer);

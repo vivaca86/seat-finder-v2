@@ -21,7 +21,84 @@ function rememberRegisteredNumber(floor, code, zone) {
   try { window.sessionStorage.setItem(key, suffix); } catch { /* Keep this tab's in-memory value. */ }
 }
 
-function suggestedSeatSuffix(zone) {
+function nearbySeatNumber(spot, examples, occupied, plan) {
+  if (!plan?.toBoard || !Number.isFinite(spot?.x) || !Number.isFinite(spot.y)) return;
+  const owner = new Map();
+  for (const group of state.groups ?? []) for (const id of group.spots) owner.set(id, group.id);
+  const targetGroup = owner.get(spot.id);
+  const target = plan.toBoard(spot);
+  let nearby = [];
+  for (const example of examples) {
+    const seat = example.seat;
+    if (seat.areaId || !Number.isFinite(seat.x) || !Number.isFinite(seat.y)) continue;
+    const p = plan.toBoard(seat);
+    const dx = p.x - target.x, dy = p.y - target.y, distance = Math.hypot(dx, dy);
+    if (distance > 0 && distance <= 36) nearby.push({ ...example, group: owner.get(seat.spotId), dx, dy, distance });
+  }
+  const sameGroup = targetGroup && nearby.filter(n => n.group === targetGroup);
+  const outsideGroup = targetGroup && !sameGroup.length;
+  if (sameGroup?.length) nearby = sameGroup;
+  nearby.sort((a, b) => a.distance - b.distance);
+  let best;
+  function offer(value, anchor, score) {
+    if (value > 0n && !occupied.has(value) && (!best || score < best.score)) {
+      best = { value, suffix: anchor.suffix, score };
+    }
+  }
+  for (let i = 0; i < nearby.length; i++) {
+    const a = nearby[i];
+    for (let j = i + 1; j < nearby.length; j++) {
+      const b = nearby[j];
+      if (a.group && b.group && a.group !== b.group) continue;
+      const delta = b.value - a.value;
+      const steps = Number(delta < 0n ? -delta : delta);
+      if (steps < 1 || steps > 4) continue;
+      const vx = b.dx - a.dx, vy = b.dy - a.dy;
+      const length = Math.hypot(vx, vy);
+      if (length < 1) continue;
+      const direction = delta > 0n ? 1n : -1n;
+      // Around a turn, two nearby members of the same small number range may
+      // be the only evidence. Prefer a gap between them to an extension.
+      if (sameGroup?.length && steps <= 3 && b.distance <= 25 && length <= 30) {
+        for (let offset = -2; offset <= steps + 2; offset++) {
+          const fromA = Math.abs(offset), fromB = Math.abs(steps - offset);
+          if (!fromA || !fromB || Math.max(fromA, fromB) > 3) continue;
+          const score = 100 + a.distance + b.distance + 4 * (fromA + fromB) +
+            (a.distance * fromB + b.distance * fromA) / (fromA + fromB);
+          offer(a.value + BigInt(offset) * direction, a, score);
+        }
+      }
+      // In a line the empty seat lies on the segment. Around a desk island
+      // its two neighbors can instead be on the two sides of a corner.
+      if (!outsideGroup && steps === 2 && b.distance <= 28 && b.distance < a.distance * 2.3) {
+        const cos = (a.dx * b.dx + a.dy * b.dy) / (a.distance * b.distance);
+        if (cos < 0.55) offer(a.value + direction, a, (a.distance + b.distance) / 2 + 8 * (cos + 1));
+      }
+      // For both interpolation and extension compare the actual center to
+      // the center predicted by the numeric step along this row of chairs.
+      const spacing = length / steps;
+      if (spacing < 5 || spacing > 27) continue;
+      const t = -(a.dx * vx + a.dy * vy) / (length * length) * steps;
+      const step = Math.round(t);
+      if (step === 0 || step === steps || step < -1 || step > steps + 1) continue;
+      const error = Math.hypot(a.dx + vx * step / steps, a.dy + vy * step / steps);
+      // A new, unnumbered group may continue a row. Require two anchors
+      // aligned with this chair before crossing a furniture-group boundary.
+      const tolerance = outsideGroup ? Math.min(3, spacing * 0.23) : spacing * 0.55;
+      if (error <= tolerance && a.distance <= (outsideGroup ? 20 : 26)) {
+        offer(a.value + BigInt(step) * direction, a, a.distance + error + (step < 0 || step > steps ? 3 : 0));
+      }
+    }
+  }
+  if (best) return best;
+  const [first, second] = nearby;
+  if (outsideGroup || !first || first.distance > 23 || (second && second.distance < first.distance * 1.25)) return;
+  offer(first.value + 1n, first, first.distance);
+  offer(first.value - 1n, first, first.distance);
+  return best;
+}
+
+function suggestedSeatSuffix(zone, spot) {
   if (!floors.get(state.floor)?.zones.includes(zone)) return "";
   const key = `seat-finder-v2:last-number:1:${state.floor}:${zone}`;
   let style = recentSeatNumbers.get(key);
@@ -38,16 +115,18 @@ function suggestedSeatSuffix(zone) {
     if (!/^\d{1,48}$/.test(digits)) continue;
     const value = BigInt(digits);
     occupied.add(value);
-    if (!style) {
+    if (!style || spot) {
       const suffix = numericSeatSuffix(seat.code, zone);
-      if (suffix) examples.push({ value, suffix });
+      if (suffix) examples.push({ value, suffix, seat });
     }
   }
-  let next = style ? BigInt(style.replace("-", "")) + 1n : 1n;
+  const local = spot && nearbySeatNumber(spot, examples, occupied, floors.get(state.floor).plan);
+  if (local) style = local.suffix;
+  let next = local?.value ?? (style ? BigInt(style.replace("-", "")) + 1n : 1n);
   while (occupied.has(next)) next++;
   // For the first suggestion use the closest existing number's printed format.
   let closest;
-  for (const example of examples) {
+  for (const example of style ? [] : examples) {
     const distance = next >= example.value ? next - example.value : example.value - next;
     if (!closest || distance < closest.distance || (distance === closest.distance &&
         (example.value < closest.value || (example.value === closest.value && example.suffix < closest.suffix)))) {
@@ -94,6 +173,7 @@ function rememberSeatNumberDraft() {
   const saved = { floor: state.floor, value, original: draft.original, zone: draft.zone, pickedSpot: !!draft.pickedSpot,
     spotId: draft.spotId, x: draft.x, y: draft.y, keepZone: !!draft.keepZone,
     needsSelection: !!draft.needsSelection, createFromDeleted: !!draft.createFromDeleted };
+  if (draft.requestLocationChange) saved.requestLocationChange = true;
   if (draft.autoSuggestedSuffix === value) saved.autoSuggestedSuffix = value;
   try {
     window.sessionStorage.setItem(seatNumberDraftKey, JSON.stringify(saved));
@@ -107,11 +187,12 @@ function requestDraftSelection(draft, value, seat) {
   const original = draft.original;
   const createFromDeleted = Boolean(original && (!seat || draft.createFromDeleted));
   const replacement = { original, id: original?.id ?? null, zone: draft.zone, keepZone: true, needsSelection: true, createFromDeleted };
+  if (draft.requestLocationChange) replacement.requestLocationChange = true;
   if (draft.autoSuggestedSuffix === value) replacement.autoSuggestedSuffix = value;
   selectDraft(replacement, value, "map");
   const instruction = original && !seat ? "기존 등록이 삭제되었습니다. 새 번호로 등록하려면 빈 좌석을 선택하세요." :
     original && (createFromDeleted || !sameSeatRecord(seat, original)) ? `기존 등록이 바뀌었습니다. 계속 수정하려면 지도나 목록에서 현재 번호(${seat.code})를 다시 선택하세요.` :
-    "선택한 좌석이 바뀌었습니다. 도면에서 빈 좌석을 다시 선택하세요.";
+    draft.requestLocationChange ? "이 번호를 옮길 빈 의자를 다시 선택하세요." : "선택한 좌석이 바뀌었습니다. 도면에서 빈 좌석을 다시 선택하세요.";
   showMessage(ui.spotMessage, instruction, "error");
 }
 
@@ -125,12 +206,18 @@ function resumeSeatNumberDraft(saved) {
   const changed = (saved.createFromDeleted ? Boolean(seat) : original && !sameSeatRecord(seat, original)) || (saved.pickedSpot &&
     (!target || !sameSeatCoordinates(saved, target) || state.seats.some(s => s.id !== original?.id && claimedSpotId(s, points) === target.id)));
   changeMode("register", seat);
-  if (saved.needsSelection || changed) {
+  const unconfirmedMove = target && original && !original.areaId && !saved.createFromDeleted &&
+    !saved.requestLocationChange && claimedSpotId(original, points) !== target.id;
+  if (saved.needsSelection || changed || unconfirmedMove) {
     requestDraftSelection(saved, saved.value, seat);
+    if (unconfirmedMove && !changed && !saved.needsSelection) {
+      showMessage(ui.spotMessage, "이전 초안에 다른 의자가 지정되어 있습니다. 이 번호를 옮길 빈 의자를 다시 선택하세요.");
+    }
     return;
   }
   const draft = { ...seat, original, id: seat?.id ?? null, zone: saved.zone, keepZone: saved.keepZone,
     createFromDeleted: !!saved.createFromDeleted };
+  if (saved.requestLocationChange) draft.requestLocationChange = true;
   if (saved.autoSuggestedSuffix === saved.value) draft.autoSuggestedSuffix = saved.value;
   if (target) {
     delete draft.areaId;

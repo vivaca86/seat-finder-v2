@@ -133,7 +133,9 @@ input[aria-invalid="true"] { border-color: #ad5146; }
 
 .form-actions { display: flex; gap: 7px; margin-top: 12px; }
 .form-actions .button:first-child { flex: 1; }
-.delete-link { color: #9a3931; margin-top: 9px; }
+.seat-secondary-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
+.seat-secondary-actions .text-button { min-height: 44px; }
+.delete-link { color: #9a3931; }
 .delete-confirm { padding: 12px; border-radius: 9px; background: #faeeeb; color: #782f29; font-size: .875rem; line-height: 1.55; overflow-wrap: anywhere; }
 .registered-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 11px; }
 .seat-count { color: #566680; font-size: .875rem; font-weight: 700; }

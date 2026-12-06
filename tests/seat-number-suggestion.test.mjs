@@ -9,8 +9,9 @@ const draft = readFileSync(new URL("../seat-number-draft.js", import.meta.url), 
 
 function openTab(codes = [], storage = new Map()) {
   const state = { floor: "8", seats: codes.map(code => ({ code })) };
+  const plan = { toBoard: ({ x, y }) => ({ x, y }) };
   const api = runInNewContext(normalization + draft + "\n({ suggestedSeatSuffix, rememberRegisteredNumber })", {
-    state, floors: new Map([["8", { zones: ["8N", "8S"] }], ["9", { zones: ["9N", "9S"] }]]),
+    state, floors: new Map([["8", { zones: ["8N", "8S"], plan }], ["9", { zones: ["9N", "9S"], plan }]]),
     seatPrefix: /^([1-9]\d*)[ -]*([NS])/,
     window: { sessionStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) } }
   });
@@ -62,4 +63,52 @@ test("damaged or unavailable tab storage leaves the floor usable and keeps a con
   assert.equal(f.suggest("8N"), "1");
   f.remember("8", "8N009", "8N");
   assert.equal(f.suggest("8N"), "010");
+});
+
+const openChair = { id: "empty", x: 0, y: 0, zone: "8N" };
+const numbered = (code, x, y) => ({ code, x, y, zone: code.slice(0, 2), spotId: code });
+
+test("a chair on a numbered island uses the local gap and printed style even across a corner", () => {
+  const f = openTab();
+  f.remember("8", "8N9000", "8N");
+  f.state.seats = [numbered("8N-064", -10, 0), numbered("8N-066", 5, 8.66),
+    numbered("8N300", -3, 0), numbered("8N302", 3, 0),
+    numbered("8S600", 0, -2), numbered("8S602", 0, 2)];
+  f.state.groups = [{ id: "island", spots: ["empty", "8N-064", "8N-066"] },
+    { id: "opposite", spots: ["8N300", "8N302"] }];
+  assert.equal(f.suggest("8N", openChair), "-065");
+  // Filling a different island cannot change the caller's saved proposal.
+  assert.equal(f.suggest("8N"), "9001");
+});
+
+test("row direction works both ways and beats a pair across the aisle in the same group", () => {
+  const f = openTab();
+  for (const [values, expected] of [[[40, 41], "42"], [[41, 40], "39"]]) {
+    f.state.seats = [numbered("8N" + values[0], -24, 0), numbered("8N" + values[1], -12, 0),
+      numbered("8N900", -9, 7), numbered("8N902", 6, 7)];
+    f.state.groups = [{ id: "bank", spots: ["empty", ...f.state.seats.map(s => s.spotId)] }];
+    assert.equal(f.suggest("8N", openChair), expected);
+  }
+});
+
+test("a new group can continue a clearly aligned neighboring row but cannot borrow from a parallel row", () => {
+  const f = openTab();
+  f.remember("8", "8N700", "8N");
+  f.state.seats = [numbered("8N30", -24, 0), numbered("8N31", -12, 0)];
+  f.state.groups = [{ id: "new", spots: ["empty"] }, { id: "existing", spots: ["8N30", "8N31"] }];
+  assert.equal(f.suggest("8N", openChair), "32");
+  assert.equal(f.suggest("8N", { ...openChair, y: 9 }), "701");
+  assert.equal(f.suggest("8N", { ...openChair, x: 200 }), "701");
+  f.state.groups[1].spots.pop();
+  f.state.groups.push({ id: "third", spots: ["8N31"] });
+  assert.equal(f.suggest("8N", openChair), "701");
+});
+
+test("at a turn a nearby local range can supply an unused number when its immediate neighbors are occupied", () => {
+  const f = openTab();
+  f.remember("8", "8N9000", "8N");
+  f.state.seats = [numbered("8N42", -8, -7), numbered("8N43", 7, -8),
+    numbered("8N40", 150, 150), numbered("8N41", 165, 150), numbered("8N044", 180, 150)];
+  f.state.groups = [{ id: "bank", spots: ["empty", "8N42", "8N43"] }];
+  assert.equal(f.suggest("8N", openChair), "45");
 });

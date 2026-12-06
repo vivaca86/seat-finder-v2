@@ -12,28 +12,30 @@ function numberDraftFixture() {
   const sessionStorage = { setItem: (key, value) => values.set(key, value),
     getItem: key => values.get(key) ?? null, removeItem: key => values.delete(key) };
   const original = { id: "one", code: "8N49", zone: "8N", spotId: "p1", x: 3, y: 4 };
-  const points = [{ id: "p1", x: 3, y: 4 }, { id: "p2", x: 7, y: 6 }];
+  const points = [{ id: "p1", zone: "8N", x: 3, y: 4 }, { id: "p2", zone: "8N", x: 7, y: 6 }];
+  const plan = { toBoard: point => point };
   const state = { floor: "8", mode: "register", seats: [original], draft: { ...original, original } };
   const ui = { register: { value: "490" } }, seatSync = { canEdit: true };
   const api = runInNewContext(between(app, "function codeText(", "function checkedCode(") + source("seat-number-draft.js") +
     between(app, "function canLeaveSeatDraft(", "function renderEditorNavigation(") +
     between(app, "function selectDraft(", "function closeDraft(") +
     between(app, "function storeSeatNumber(", "ui.registerForm.addEventListener") +
-    "\n({ readSeatNumberDraft, rememberSeatNumberDraft, resumeSeatNumberDraft, clearSeatNumberDraft, pickSeatLocation, editSeat, storeSeatNumber })", {
+    "\n({ readSeatNumberDraft, rememberSeatNumberDraft, resumeSeatNumberDraft, clearSeatNumberDraft, pickSeatLocation, editSeat, storeSeatNumber, startSeatLocationChange })", {
       window: { sessionStorage, addEventListener: (_, f) => warnings.add(f), removeEventListener: (_, f) => warnings.delete(f) },
-      state, ui, seatSync, floors: new Map([["8", { zones: ["8N", "8S"] }]]), validSeat: s => typeof s.id === "string",
+      state, ui, seatSync, floors: new Map([["8", { zones: ["8N", "8S"], plan }]]), validSeat: s => typeof s.id === "string",
       clearRegisterMessage() {}, renderRegister() {}, renderRegistered() {}, renderPins() {}, focusRegister() {},
       sameSeatRecord: (a, b) => !!a && Object.keys(b).every(k => a[k] === b[k]),
       sameSeatCoordinates: (a, b) => a.x === b.x && a.y === b.y, claimedSpotId: s => s.spotId,
       setActiveFloor: floor => { state.floor = floor; }, changeMode: mode => { state.mode = mode; },
       allSeatSpots: () => points, seatPrefix: /^([1-9]\d*)[ -]*([NS])/, legacyArea: () => null,
-      mapView: { focus() {}, seatTargetAt: spot => spot }, showMessage: (_, msg) => messages.push(msg)
+      mapView: { plan, focus() {}, seatTargetAt: point => point.chair ?? (point.desk ? null : point) },
+      activeFloorParts: () => [], layoutPartAt: (_, point) => point.desk, showMessage: (_, msg) => messages.push(msg)
     });
   const reload = () => { state.draft = null; state.floor = "6"; state.mode = "find"; ui.register.value = ""; };
   return { api, state, ui, seatSync, original, points, values, sessionStorage, messages, warnings, reload };
 }
 
-test("selecting a free chair previews its zone's next number and retargeting preserves a manual correction", () => {
+test("each free chair starts its own number and zone, while a repeat tap keeps the manual correction", () => {
   const f = numberDraftFixture();
   f.state.draft = null;
   f.state.seats.push({ id: "south", zone: "8S", code: "8S-001" });
@@ -41,13 +43,15 @@ test("selecting a free chair previews its zone's next number and retargeting pre
   const north = { id: "north-free", zone: "8N", x: 8, y: 12 };
   const south = { id: "south-free", zone: "8S", x: 32, y: 12 };
   f.api.pickSeatLocation(north, "touch");
-  assert.equal(f.ui.register.value, "1");
+  assert.equal(f.ui.register.value, "50");
   f.api.pickSeatLocation(south, "touch");
   assert.equal(f.ui.register.value, "-002");
   assert.equal(f.api.readSeatNumberDraft(), null);
   f.ui.register.value = "51";
-  f.api.pickSeatLocation(north, "touch");
+  f.api.pickSeatLocation(south, "touch");
   assert.equal(f.ui.register.value, "51");
+  f.api.pickSeatLocation(north, "touch");
+  assert.equal(f.ui.register.value, "50");
   assert.equal(f.state.draft.zone, "8N");
   assert.deepEqual(f.state.seats, before);
 });
@@ -196,29 +200,72 @@ test("unavailable session storage falls back to an exit warning only while a num
   assert.equal(f.warnings.size, 0);
 });
 
-test("selecting a pin preserves a changed number and a newly picked chair until saved or cancelled", () => {
-  const original = { id: "a", zone: "6N", code: "6N13" }, next = { id: "b", zone: "6N", code: "6N14" };
-  const state = { draft: { ...original, original } }, ui = { register: { value: "130" } };
-  const focus = [], messages = [];
-  const edit = runInNewContext(
-    between(app, "function canLeaveSeatDraft(", "function renderEditorNavigation(") +
-    between(app, "function editSeat(", "function closeDraft(") + "\neditSeat", {
-      state, ui, showMessage: (_, msg) => messages.push(msg), seatSync: { canEdit: true }, legacyArea: () => null,
-      mapView: { focus: seat => focus.push(seat.id) }, selectDraft(draft, value) { state.draft = draft; ui.register.value = value; }
-    });
-  edit(original);
-  edit(next);
-  assert.equal(ui.register.value, "130");
-  assert.equal(state.draft.id, "a");
-  assert.equal(messages.length, 1);
-  ui.register.value = "13";
-  state.draft.pickedSpot = true;
-  edit(next);
-  assert.deepEqual(focus, []);
-  state.draft.pickedSpot = false;
-  edit(next);
-  assert.deepEqual(focus, ["b"]);
-  assert.equal(ui.register.value, "14");
+test("switching from a modified registration to a different pin or free chair never carries the first registration", () => {
+  const f = numberDraftFixture(), before = { ...f.original };
+  const peer = { id: "peer", spotId: "p3", code: "8S70", zone: "8S", x: 24, y: 8 };
+  f.state.seats.push(peer);
+  f.api.editSeat(f.original);
+  f.api.pickSeatLocation(f.points[0], "touch");
+  assert.equal(f.ui.register.value, "490");
+  for (const source of ["list", "map"]) {
+    f.api.editSeat(peer, source);
+    assert.equal(f.ui.register.value, "70");
+    assert.equal(f.state.draft.id, peer.id);
+    f.ui.register.value = "700";
+    f.api.editSeat(f.original, source);
+    assert.equal(f.ui.register.value, "49");
+    assert.equal(f.state.draft.id, f.original.id);
+  }
+  f.api.pickSeatLocation(f.points[1], "touch");
+  assert.equal(f.state.draft.id, null);
+  assert.equal(f.state.draft.original, undefined);
+  assert.equal(f.api.storeSeatNumber(f.state, f.state.draft, "8N1", "8N", "new"), undefined);
+  assert.deepEqual(f.state.seats[0], before);
+  assert.equal(f.state.seats.find(s => s.id === "new").spotId, "p2");
+});
+
+test("registered and free desk surfaces select their chair, with direct chair hits taking priority", () => {
+  const f = numberDraftFixture(), occupiedDesk = { kind: "desk", spotId: "p1" };
+  f.api.pickSeatLocation({ desk: { kind: "desk", spotId: "p2" } }, "touch");
+  assert.equal(f.state.draft.spotId, "p2");
+  f.api.pickSeatLocation({ desk: occupiedDesk }, "mouse");
+  assert.equal(f.state.draft.id, f.original.id);
+  f.api.pickSeatLocation({ desk: occupiedDesk, chair: f.points[1] }, "touch");
+  assert.equal(f.state.draft.spotId, "p2");
+  assert.equal(f.state.draft.original, undefined);
+});
+
+test("moving a registered number requires an explicit choice, persists across reloads and saves only its own record", () => {
+  const f = numberDraftFixture();
+  const before = { ...f.original };
+  const unconfirmed = { ...f.state.draft, ...f.points[1], id: f.original.id, spotId: "p2", pickedSpot: true };
+  assert.ok(f.api.storeSeatNumber(f.state, unconfirmed, "8N490", "8N", f.original.id).error);
+  f.api.startSeatLocationChange();
+  assert.equal(f.state.draft.needsSelection, true);
+  for (const waiting of [true, false]) {
+    if (!waiting) f.api.pickSeatLocation(f.points[1], "touch");
+    f.reload();
+    f.api.resumeSeatNumberDraft(f.api.readSeatNumberDraft());
+    assert.equal(f.state.draft.requestLocationChange, true);
+    assert.equal(Boolean(f.state.draft.needsSelection), waiting);
+    assert.equal(f.ui.register.value, "490");
+    assert.deepEqual(f.state.seats[0], before);
+  }
+  assert.equal(f.api.storeSeatNumber(f.state, f.state.draft, "8N490", "8N", f.original.id), undefined);
+  assert.equal(f.state.seats.length, 1);
+  assert.equal(f.state.seats[0].spotId, "p2");
+});
+
+test("a legacy area registration accepts its first real chair without creating a second registration", () => {
+  const f = numberDraftFixture();
+  f.state.seats = [{ id: "legacy", zone: "8N", code: "8N70", areaId: "area" }];
+  f.api.editSeat(f.state.seats[0]);
+  f.api.pickSeatLocation(f.points[1], "mouse");
+  assert.equal(f.ui.register.value, "70");
+  assert.equal(f.state.draft.id, "legacy");
+  assert.equal(f.api.storeSeatNumber(f.state, f.state.draft, "8N70", "8N", "legacy"), undefined);
+  assert.equal(f.state.seats.length, 1);
+  assert.equal(f.state.seats[0].spotId, "p2");
 });
 
 test("only the most recently chosen file on the current floor can supply an applicable photo proposal", async () => {
