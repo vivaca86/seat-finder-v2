@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planFloorUndo } from "../floor-history.js";
+import { planFloorRestore, planFloorUndo } from "../floor-history.js";
 
 const empty = { seats: [], objects: null };
 const seat = { id: "seat-a", spotId: "chair-1", code: "6N1", x: 10, y: 20 };
@@ -27,4 +27,40 @@ test("undoing a move or recovering a deleted number preserves the original roste
   for (const current of [record([{ ...seat, x: 30 }]), record([])]) {
     assert.deepEqual(planFloorUndo(current, previous, 8, empty).record, { ...previous, revision: 9 });
   }
+});
+
+test("undo requires review when a retained number would move to another chair", () => {
+  const current = record([seat]), previous = record([{ ...seat, spotId: "chair-2" }]);
+  assert.deepEqual(planFloorUndo(current, previous, 8, empty), { affected: ["6N1 좌석 연결 변경"] });
+  assert.equal(planFloorUndo(current, previous, 8, empty, true).record.layout, previous.layout);
+});
+
+test("restore keeps all current numbers and links, including on a transaction retry", () => {
+  const current = record([seat]), valid = () => "";
+  for (const rows of [[], [{ ...seat, id: "another" }], [{ ...seat, code: "6N2" }], [{ ...seat, spotId: "chair-2" }]]) {
+    assert.ok(planFloorRestore("6", current, 8, record(rows), valid).error);
+  }
+  assert.ok(planFloorRestore("6", { ...current, revision: 9 }, 8, current, valid).error);
+  assert.ok(planFloorRestore("6", current, 8, current).error);
+  assert.ok(planFloorRestore("6", current, 8, current, () => undefined).error);
+  assert.deepEqual(planFloorRestore("6", current, 8, current, () => "좌석 점이 없습니다."), { error: "좌석 점이 없습니다." });
+  const duplicate = record([seat, { ...seat, code: "6N2" }]);
+  assert.ok(planFloorRestore("6", current, 8, duplicate, valid).error);
+});
+
+test("restoring uses the verified layout, retains migration receipts and advances only the live revision", () => {
+  const current = record([seat]);
+  const source = { ...record([seat, { ...seat, id: "b", code: "6N2", spotId: "chair-2" }]), revision: 4, imports: ["older"] };
+  const restored = planFloorRestore("6", current, 8, source, (before, after, floor) => {
+    assert.equal(before.seats.length, 1);
+    assert.equal(after.seats.length, 2);
+    assert.equal(floor, "6");
+    return "";
+  });
+  assert.deepEqual(restored, { record: { layout: source.layout, imports: ["receipt", "older"], revision: 9 } });
+  assert.deepEqual(planFloorRestore("6", current, 8, current, () => ""), { record: current, unchanged: true });
+  assert.deepEqual(planFloorRestore("6", null, 0, source, before => {
+    assert.equal(before, null);
+    return "";
+  }), { record: { layout: source.layout, imports: source.imports, revision: 1 } });
 });

@@ -29,6 +29,12 @@ service cloud.firestore {
         && request.resource.data.revision > 0;
     }
 
+    function archivedBeforeUpdate(floor) {
+      let version = string(resource.data.revision);
+      let snapshot = /databases/$(database)/documents/sites/seat-finder/floors/$(floor)/history/$(version);
+      return getAfter(snapshot).data.record == resource.data;
+    }
+
     match /seatFinderEditors/{uid} {
       allow get: if owns(uid);
       allow create, update: if owns(uid)
@@ -38,7 +44,24 @@ service cloud.firestore {
 
     match /sites/seat-finder/floors/{floor} {
       allow read: if true;
-      allow create, update: if validFloor(floor) && canEditSite();
+      allow create: if validFloor(floor) && canEditSite() && request.resource.data.revision == 1;
+      allow update: if validFloor(floor) && canEditSite()
+        && request.resource.data.revision == resource.data.revision + 1
+        && archivedBeforeUpdate(floor);
+
+      match /history/{version} {
+        function matchesOldFloor() {
+          let current = /databases/$(database)/documents/sites/seat-finder/floors/$(floor);
+          let old = get(current).data;
+          return version == string(old.revision)
+            && request.resource.data.keys().hasOnly(['record', 'archivedAt'])
+            && request.resource.data.record == old
+            && request.resource.data.archivedAt == request.time
+            && getAfter(current).data.revision == old.revision + 1;
+        }
+        allow read: if canEditSite();
+        allow create: if canEditSite() && floor.matches('^[2-9]$') && matchesOldFloor();
+      }
     }
 
     match /sites/seat-finder/undo/{floor} {

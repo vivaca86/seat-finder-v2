@@ -3,10 +3,11 @@ import {
   browserLocalPersistence, indexedDBLocalPersistence, initializeAuth, onAuthStateChanged, signInAnonymously
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-auth.js";
 import {
-  collection, doc, getFirestore, onSnapshot, runTransaction, setDoc
+  collection, doc, getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction,
+  serverTimestamp, setDoc, startAfter
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { planFloorUndo } from "./floor-history.js?v=seat-safe-1";
+import { planFloorRestore, planFloorUndo } from "./floor-history.js?v=history-1";
 
 const persistence = [indexedDBLocalPersistence, browserLocalPersistence];
 const app = initializeApp(firebaseConfig, "seat-finder-v2");
@@ -56,9 +57,43 @@ export function watchFloorUndo(notify) {
   }, () => notify(new Map()));
 }
 
+const historyPageSize = 5;
+
+export async function listCloudFloorHistory(floor, cursor = null) {
+  const history = collection(doc(sharedFloors, floor), "history");
+  const constraints = [orderBy("record.revision", "desc")];
+  if (cursor !== null) {
+    if (!Number.isSafeInteger(cursor) || cursor < 1) throw new Error("Invalid history cursor");
+    constraints.push(startAfter(cursor));
+  }
+  const page = await getDocsFromServer(query(history, ...constraints, limit(historyPageSize + 1)));
+  const entries = page.docs.slice(0, historyPageSize).map(snapshot => {
+    const { record, archivedAt } = snapshot.data();
+    return { ...record, archivedAt: archivedAt?.toDate().toISOString() ?? null };
+  });
+  return { entries, cursor: page.size > historyPageSize ? entries[entries.length - 1].revision : null };
+}
+
+async function writeFloorVersion(transaction, reference, current, result, clearUndo = false) {
+  if (current) {
+    const history = doc(reference, "history", String(current.revision));
+    const archived = (await transaction.get(history)).data();
+    if (!archived) {
+      transaction.set(history, { record: current, archivedAt: serverTimestamp() });
+    } else if (archived.record?.layout !== current.layout || archived.record.revision !== current.revision ||
+        JSON.stringify(archived.record.imports) !== JSON.stringify(current.imports)) {
+      return { error: "같은 버전의 보관 자료가 현재 층 자료와 달라 저장을 중단했습니다." };
+    }
+  }
+  const undo = doc(floorUndo, reference.id);
+  if (clearUndo) transaction.delete(undo);
+  else transaction.set(undo, { layout: current?.layout ?? null, imports: current?.imports ?? [], revision: result.record.revision });
+  transaction.set(reference, result.record);
+  return result;
+}
+
 export function updateCloudFloor(floor, update, importIds = []) {
   const reference = doc(sharedFloors, floor);
-  const undo = doc(floorUndo, floor);
   return runTransaction(database, async transaction => {
     const existing = (await transaction.get(reference)).data();
     const imports = existing?.imports ?? [];
@@ -71,9 +106,7 @@ export function updateCloudFloor(floor, update, importIds = []) {
       revision: (existing?.revision ?? 0) + 1
     };
     if (existing && !importIds.length && record.layout === existing.layout) return { ...result, record: existing };
-    transaction.set(undo, { layout: existing?.layout ?? null, imports, revision: record.revision });
-    transaction.set(reference, record);
-    return { ...result, record };
+    return writeFloorVersion(transaction, reference, existing, { ...result, record });
   });
 }
 
@@ -82,10 +115,19 @@ export function undoCloudFloor(floor, revision, emptyLayout, confirmed = false) 
   const undo = doc(floorUndo, floor);
   return runTransaction(database, async transaction => {
     const [current, previous] = await Promise.all([transaction.get(reference), transaction.get(undo)]);
-    const result = planFloorUndo(current.data(), previous.data(), revision, emptyLayout, confirmed);
+    const existing = current.data();
+    const result = planFloorUndo(existing, previous.data(), revision, emptyLayout, confirmed);
     if (!result.record) return result;
-    transaction.set(reference, result.record);
-    transaction.delete(undo);
-    return result;
+    return writeFloorVersion(transaction, reference, existing, result, true);
+  });
+}
+
+export function restoreCloudFloor(floor, expectedRevision, source, validate) {
+  const reference = doc(sharedFloors, floor);
+  return runTransaction(database, async transaction => {
+    const current = (await transaction.get(reference)).data();
+    const result = planFloorRestore(floor, current, expectedRevision, source, validate);
+    if (!result.record || result.unchanged) return result;
+    return writeFloorVersion(transaction, reference, current, result);
   });
 }

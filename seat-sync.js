@@ -76,11 +76,12 @@ function renderSeatSync() {
     `${floor}층 ${layout.seats.length ? `${layout.seats.length}석` : "편집 도면"} · ${label}`).join(", ");
   syncUI.import.disabled = busy || state.busy || status !== "ready";
   syncUI.backup.disabled = !canEdit || busy || state.busy || status !== "ready";
+  renderFloorRecovery();
 
   let connection = "";
   if (!legacy) connection = "이전할 자료를 확인하는 중입니다.";
   else if (unavailableSources.length) connection = `${unavailableSources.join(", ")}를 읽을 수 없습니다.`;
-  else if (!pending.length && syncUI.message.hidden) connection = "이전할 좌석 또는 도면 자료가 없습니다.";
+  else if (!pending.length && syncUI.message.hidden) connection = "이 브라우저에 이전할 자료가 없습니다.";
   else if (status !== "ready") connection = syncSearchMessage();
   showMessage(syncUI.connection, connection);
   renderEditorAccess();
@@ -179,6 +180,7 @@ function openSeatSync() {
   if (!seatSync.canEdit || syncUI.dialog.open) return;
   showMessage(syncUI.message, "");
   syncUI.dialog.showModal();
+  openFloorRecovery();
   void scanLegacySeatData();
 }
 
@@ -408,6 +410,7 @@ async function importLegacySeatData() {
 }
 
 async function startSeatSync() {
+  bindFloorRecovery();
   syncUI.open.addEventListener("click", () => openSeatSync());
   syncUI.close.addEventListener("click", () => syncUI.dialog.close());
   syncUI.import.addEventListener("click", importLegacySeatData);
@@ -429,7 +432,7 @@ async function startSeatSync() {
   const editKey = takeEditorKeyFromAddress();
   renderSeatSync();
   try {
-    seatSync.store = await import("./cloud-store.js?v=seat-safe-1");
+    seatSync.store = await import("./cloud-store.js?v=floor-recovery-1");
     seatSync.store.watchLayouts(receiveSeatSync);
     seatSync.store.watchEditor(setSeatEditor);
   } catch {
