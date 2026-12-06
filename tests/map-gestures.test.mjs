@@ -15,7 +15,8 @@ function surface() {
 
 function gestureMap() {
   const document = surface(), window = Object.assign(surface(), { innerWidth: 390, innerHeight: 844 });
-  const MapView = runInNewContext(source + "\nMapView", { document, window });
+  const frames = [];
+  const MapView = runInNewContext(source + "\nMapView", { document, window, requestAnimationFrame: cb => frames.push(cb) });
   const view = Object.create(MapView.prototype), stage = surface(), grip = {};
   const rect = { left: 0, top: 90, width: 390, height: 500 };
   const canvas = Object.assign(surface(), {
@@ -40,8 +41,44 @@ function gestureMap() {
       if (target === canvas || target === grip) stage.emit(type, event);
     } else canvas.emit(type, event);
   }
-  return { view, canvas, grip, rect, window, send, calls };
+  return { view, canvas, grip, rect, window, document, frames, send, calls };
 }
+
+test("worktop hover uses the latest mouse position and camera, clears over controls, and ignores pen, touch and dragging", () => {
+  const { view, canvas, send, document, frames, rect } = gestureMap();
+  const queries = [];
+  Object.assign(view, { hoverPart() {}, seatTargetAt: () => null,
+    worktopHover(point) { queries.push([point.x, point.y]); return null; } });
+  document.elementFromPoint = () => canvas;
+  const move = (x, type) => send("pointermove", canvas, x, 1, type);
+  move(25, "mouse");
+  assert.equal(frames.length, 0); // Ordinary viewer and editor tools have no mouse preview.
+  view.availableEdges = [];
+  move(25, "pen");
+  move(25, "touch");
+  assert.equal(frames.length, 0);
+  move(25, "mouse");
+  move(45, "mouse");
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.deepEqual(queries, [[45, 30]]);
+  rect.left = 10;
+  view.toFloor = p => ({ x: p.x / 2, y: p.y / 2 });
+  view.drawWorktopHover();
+  assert.deepEqual(queries.at(-1), [17.5, 15]);
+  document.elementFromPoint = () => ({});
+  view.drawWorktopHover();
+  assert.equal(view.worktopPointer, null);
+  document.elementFromPoint = () => canvas;
+  for (const cancellation of ["pointerleave", "pointercancel", "pointerdown"]) {
+    move(45, "mouse");
+    send(cancellation, canvas, 45, 1, "mouse");
+    frames.shift()();
+    assert.equal(view.worktopPointer, null);
+  }
+  move(80, "mouse");
+  assert.equal(frames.length, 0);
+});
 
 test("an orientation, canvas layout or camera change between the last move and release cancels the desk write", () => {
   for (const change of [m => { m.window.innerWidth = 844; }, m => { m.rect.top += 20; }, m => { m.view.center.x += 5; }]) {

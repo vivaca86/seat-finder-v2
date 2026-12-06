@@ -259,13 +259,25 @@ function rearLayoutScene(layout) {
   return { parts: activeFloorParts(layout), spots: points.map(mapView.plan.toBoard) };
 }
 
-function rearLayoutCandidate(target, wing, shape, scene) {
-  const placement = rearWorktopPlacement(target, wing, shape, scene);
-  if (placement.error) return placement;
-  const { object } = placement;
-  if (deskGeometry(object).outline.some(p => !mapView.plan.floorZone(mapView.plan.fromBoard(p)))) {
-    return { error: "상판 전체가 도면 안에 들어오는 위치를 선택하세요." };
+let worktopPointerScene;
+
+function liveWorktopScene() {
+  const key = [mapView.plan, activeFloorParts(), state.customSpots, state.removedSpotIds, state.seats];
+  if (!worktopPointerScene || !key.every((v, i) => v === worktopPointerScene.key[i])) {
+    worktopPointerScene = { ...rearLayoutScene(state), key, candidates: new Map(), templates: new Map() };
   }
+  return worktopPointerScene;
+}
+
+function rearLayoutCandidate(target, wing, shape, scene) {
+  const key = target.id + "/" + shape + "/" + wing;
+  const cached = scene.candidates?.get(key);
+  if (cached) return cached;
+  let placement = rearWorktopPlacement(target, wing, shape, scene);
+  if (placement.object && deskGeometry(placement.object).outline.some(p => !mapView.plan.floorZone(mapView.plan.fromBoard(p)))) {
+    placement = { error: "상판 전체가 도면 안에 들어오는 위치를 선택하세요." };
+  }
+  scene.candidates?.set(key, placement);
   return placement;
 }
 
@@ -393,9 +405,9 @@ function availableWorkstationEdges(edit) {
     edit.properties?.flipped, JSON.stringify(changes), mapView.plan, activeFloorParts(), state.customSpots,
     state.removedSpotIds, state.seats];
   if (workstationEdgeGuides && key.every((item, i) => workstationEdgeGuides.key[i] === item)) return workstationEdgeGuides.edges;
-  const job = { key, edges: [], pending: true };
+  const job = { key, edges: [], pending: true, rearShape: edit.rearShape, scene: rear ? liveWorktopScene() : null };
   workstationEdgeGuides = job;
-  const checks = rear ? checkRearWorktopEdges(edit) : checkWorkstationEdges(edit, changes);
+  const checks = rear ? checkRearWorktopEdges(edit, job.scene) : checkWorkstationEdges(edit, changes);
   let painted = 0, lastPaint = -Infinity;
   function checkFrame() {
     if (workstationEdgeGuides !== job || state.layoutEdit !== edit) return;
@@ -514,7 +526,8 @@ function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
   const rotationHint = edit.properties?.rotationStep && !seam ?
     `${Number(edit.properties.rotation.toFixed(1))}° 회전 미리보기 · 적용을 누르면 저장됩니다.` : "";
   const rearMessage = rear && (placement?.error || (seam ? worktopModes[edit.rearShape].matched :
-    availableEdges?.length ? "파란 가장자리나 그 옆의 빈칸을 누르세요." :
+    availableEdges?.length ? (matchMedia("(hover: hover) and (pointer: fine)").matches ?
+      "파란 가장자리나 그 옆 빈칸을 클릭하면 상판이 바로 추가됩니다." : "빈 가장자리를 선택한 뒤 ‘상판 추가’를 누르세요.") :
     workstationEdgeGuides?.pending ? "상판이 맞는 곳을 찾고 있습니다." :
     edit.rearShape === "desk-end-double" ? "나란히 이어진 빈 끝면 두 칸이 없습니다." : "이 상판이 맞는 빈 가장자리가 없습니다."));
   const movingBySeat = edit.action === "move" && edit.selected.length === 1 && edit.selected[0].kind === "seat";
@@ -705,38 +718,82 @@ function previewWorktopOnDesk(edit, target, preferredWing) {
   return false;
 }
 
+function rearTargetAt(edit, point, pointerType, scene) {
+  const board = mapView.plan.toBoard(point);
+  const padding = Math.min(7, (pointerType === "touch" ? 16 : 8) / mapView.boardScale);
+  // While the guide layer is filling in, test nearby desks now. Hover and click
+  // must be able to find a complete top even before its full-floor guide exists.
+  const job = workstationEdgeGuides;
+  const edges = job?.scene === scene && job.rearShape === edit.rearShape && !job.pending ? job.edges :
+    [...checkRearWorktopEdges(edit, scene, board)].filter(Boolean);
+  let target = nearestWorkstationEdge(scene.parts, board, padding);
+  const guide = mapView.guideAt(board, padding, target, edges);
+  if (guide) target = scene.parts.find(part => part.id === guide.targetId);
+  let wing;
+  if (!guide && (!target || !insideDesk(board, deskGeometry(target)))) {
+    const footprint = rearFootprintAt(board, edges);
+    if (footprint) {
+      target = scene.parts.find(part => part.id === footprint.targetId);
+      wing = footprint.wing;
+    }
+  }
+  if (target && wing === undefined) {
+    const geometry = deskGeometry(target), joints = worktopModes[edit.rearShape].joints;
+    const gaps = joints.map(index => distanceToDeskJoint(guide?.point ?? board, geometry.joints[index]));
+    if (Math.min(...gaps) <= padding || insideDesk(board, geometry)) {
+      const closer = gaps[0] <= gaps[1] ? 0 : 1;
+      wing = joints[closer];
+      const other = joints[1 - closer];
+      if (!guide && gaps[closer] > padding && edit.rearShape !== "rounded-worktop-return" &&
+          rearLayoutCandidate(target, wing, edit.rearShape, scene).error &&
+          !rearLayoutCandidate(target, other, edit.rearShape, scene).error) wing = other;
+    }
+  }
+  const placement = wing === undefined ? null : rearLayoutCandidate(target, wing, edit.rearShape, scene);
+  return { board, target, wing, placement };
+}
+
+function floatingWorktop(shape, board, scene) {
+  let template = scene.templates.get(shape);
+  if (!template) {
+    const desk = scene.parts.find(part => part.shape === "joined-workstation") ?? newWorkstation(board, [], {});
+    template = (worktopModes[shape].joints[0] === 0 ? rearPanel(desk, 0, shape) : endPanel(desk, 2, false, [])).object;
+    if (shape === "desk-end-double") {
+      // An unattached two-seat silhouette spans two equal ends. Once joined,
+      // rearWorktopPlacement supplies the two actual widths and their divider.
+      template = workstationFromMatrix({ ...template, endSpan: 2, endDivider: .5 },
+        deskGeometry(template).matrix.scale(2, .37 / .35));
+    }
+    scene.templates.set(shape, template);
+  }
+  return { ...template, x: board.x, y: board.y };
+}
+
+function hoverLayoutWorktop(point) {
+  const edit = state.layoutEdit;
+  if (!point || !addingRearWorktop(edit) || state.busy || !seatSync.canEdit) return null;
+  const scene = liveWorktopScene();
+  const { placement, board } = rearTargetAt(edit, point, "mouse", scene);
+  if (placement?.object) return { object: placement.object, valid: true, seams: placement.seams };
+  return { object: floatingWorktop(edit.rearShape, board, scene), valid: false, error: placement?.error };
+}
+
 function pickLayoutLocation(point, pointerType) {
   const edit = state.layoutEdit;
   if (addingRearWorktop(edit)) {
-    const board = mapView.plan.toBoard(point);
-    const scene = rearLayoutScene(state);
-    const padding = Math.min(7, (pointerType === "touch" ? 16 : 8) / mapView.boardScale);
-    let target = nearestWorkstationEdge(scene.parts, board, padding);
-    const guide = mapView.guideAt(board, padding, target);
-    if (guide) target = scene.parts.find(part => part.id === guide.targetId);
-    let wing;
-    if (!guide && (!target || !insideDesk(board, deskGeometry(target)))) {
-      const edges = availableWorkstationEdges(edit);
-      const footprint = rearFootprintAt(board, edges) ?? (workstationEdgeGuides?.pending &&
-        rearFootprintAt(board, checkRearWorktopEdges(edit, scene, board)));
-      if (footprint) {
-        target = scene.parts.find(part => part.id === footprint.targetId);
-        wing = footprint.wing;
+    if (state.busy || !seatSync.canEdit) return;
+    const { target, wing, placement } = rearTargetAt(edit, point, pointerType, liveWorktopScene());
+    if (pointerType === "mouse") {
+      if (!placement?.object) {
+        edit.point = edit.rearTarget = edit.worktopDeskId = null;
+        presentLayoutChange(placement?.error || "상판을 붙일 수 있는 가장자리를 클릭하세요.", true);
+        return;
       }
-    }
-    if (target && wing === undefined) {
-      const geometry = deskGeometry(target);
-      const joints = worktopModes[edit.rearShape].joints;
-      const gaps = joints.map(index => distanceToDeskJoint(guide?.point ?? board, geometry.joints[index]));
-      if (Math.min(...gaps) <= padding || insideDesk(board, geometry)) {
-        const closer = gaps[0] <= gaps[1] ? 0 : 1;
-        wing = joints[closer];
-        // A tap on the middle of a desk can use its other wing when the closer one is occupied.
-        const other = joints[1 - closer];
-        if (!guide && Math.min(...gaps) > padding && edit.rearShape !== "rounded-worktop-return" &&
-            rearLayoutCandidate(target, wing, edit.rearShape, scene).error &&
-            !rearLayoutCandidate(target, other, edit.rearShape, scene).error) wing = other;
-      }
+      edit.point = point;
+      edit.worktopDeskId = target.id;
+      edit.rearTarget = { id: target.id, wing };
+      void saveLayoutChange("add");
+      return;
     }
     previewRearSelection(edit, point, target, wing);
     if (!layoutUI.apply.disabled && pointerType === "keyboard") layoutUI.apply.focus({ preventScroll: true });

@@ -45,6 +45,82 @@ const base = { parts: [desk], spots: [geom(desk).chair] };
 const strip = "worktop-end", corner = "rounded-worktop-return";
 function samePoint(a, b) { assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-8); }
 
+const mapViewSource = readFileSync(new URL("../map-view.js", import.meta.url), "utf8");
+
+function rearPointerFixture(shape, parts) {
+  const state = { objects: parts, seats: [], customSpots: [], removedSpotIds: [], groups: [],
+    layoutEdit: { selected: [], adding: "cabinet", action: "add", rearShape: shape, point: null, rearTarget: null } };
+  const apply = { disabled: true, focus() {} }, calls = [];
+  const mapView = { plan, boardScale: 3, toScreen: identity, width: 620, height: 620 };
+  const fixture = { state, apply, calls, server: structuredClone(state) };
+  const api = runInNewContext([...sources, mapViewSource].join("\n") + `
+    mapView.guideAt = MapView.prototype.guideAt;
+    presentLayoutChange = () => { layoutUI.apply.disabled = !state.layoutEdit.rearTarget; };
+    saveLayoutChange = action => calls.push(updateLayoutObjects(fixture.server, state.layoutEdit, action));
+    ({ hover: hoverLayoutWorktop, pick: pickLayoutLocation })
+  `, {
+    DOMMatrix: Matrix, crypto: { randomUUID }, document: { getElementById: () => apply },
+    state, mapView, fixture, calls, seatSync: { canEdit: true }, allSeatSpots: layout => layout.customSpots
+  });
+  return { ...fixture, api };
+}
+
+test("the mouse installs the displayed rear or end top on click; hovering never changes a pinned selection", () => {
+  const mate = neighbor({ ...desk, id: "b" }, desk, 0, 1);
+  for (const [shape, wing] of [[strip, 0], [corner, 0], ["desk-end-single", 2], ["desk-end-double", 2]]) {
+    const parts = shape === "desk-end-double" ? [desk, mate] : [desk];
+    const f = rearPointerFixture(shape, parts);
+    const previous = { id: desk.id, wing: 1 };
+    f.state.layoutEdit.rearTarget = previous;
+    const [a, b] = geom(desk).joints[wing], point = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const hovering = f.api.hover(point);
+    assert.equal(hovering.valid, true);
+    assert.equal(f.state.layoutEdit.rearTarget, previous);
+    assert.equal(f.state.layoutEdit.point, null);
+    assert.equal(f.calls.length, 0);
+    const free = { x: 250, y: 300 };
+    const cursor = f.api.hover(free);
+    assert.equal(cursor.valid, false);
+    samePoint(cursor.object, free);
+    assert.equal(cursor.object.shape, hovering.object.shape);
+    assert.equal(cursor.object.endSpan, hovering.object.endSpan);
+    f.api.pick(free, "mouse");
+    assert.equal(f.calls.length, 0);
+    f.api.pick(point, "mouse");
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0].error, undefined);
+    const { id, ...saved } = f.server.objects.at(-1);
+    assert.ok(id);
+    assert.deepEqual(saved, { ...hovering.object });
+    assert.equal(f.server.seats.length, 0);
+  }
+});
+
+test("touch and keyboard pin the top for confirmation; a conflicting surface is rejected by the save geometry", () => {
+  const f = rearPointerFixture(strip, [desk]);
+  const [a, b] = geom(desk).joints[0], point = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  for (const pointer of ["touch", "keyboard"]) {
+    f.api.pick(point, pointer);
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.apply.disabled, false);
+    assert.equal(f.state.layoutEdit.rearTarget.id, desk.id);
+  }
+  const panel = f.api.hover(point);
+  f.server.objects.push({ ...panel.object, id: "other-editor" });
+  f.api.pick(point, "mouse");
+  assert.ok(f.calls[0].error);
+  assert.equal(f.server.objects.length, 2);
+  f.state.objects = f.server.objects;
+  assert.equal(f.api.hover(point).valid, false);
+  f.api.pick(point, "mouse");
+  assert.equal(f.calls.length, 1);
+  f.state.busy = true;
+  assert.equal(f.api.hover(point), null);
+  f.state.busy = false;
+  f.state.layoutEdit.action = null;
+  assert.equal(f.api.hover(point), null);
+});
+
 test("a one-seat end covers the short face and projects outwards along the partition", () => {
   for (const wing of [2, 3]) {
     const result = fit(desk, wing, "desk-end-single", base);

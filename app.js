@@ -45,6 +45,7 @@ const mapView = new MapView(ui.stage, byId("marker-layer"), {
   pick: pickSeatLocation,
   beginPartDrag: beginLayoutDeskDrag,
   hoverPart: hoverLayoutDesk,
+  worktopHover: hoverLayoutWorktop,
   ambiguousTouch() {
     showMessage(state.batch ? batchUI.message : ui.spotMessage, "다른 좌석에서 손을 뗐습니다. 원하는 좌석을 다시 눌러 주세요.");
   },

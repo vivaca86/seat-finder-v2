@@ -24,7 +24,7 @@ function unprojectMapPoint(m, p) {
 }
 
 class MapView {
-  constructor(stage, markerLayer, { plan, pick, selectRegion, zoomChange, zoomTarget, beginPartDrag, hoverPart, ambiguousTouch }) {
+  constructor(stage, markerLayer, { plan, pick, selectRegion, zoomChange, zoomTarget, beginPartDrag, hoverPart, worktopHover, ambiguousTouch }) {
     this.canvas = stage.querySelector("canvas");
     this.ctx = this.canvas.getContext("2d");
     this.areaLabel = stage.querySelector(".map-area-label");
@@ -40,6 +40,7 @@ class MapView {
     this.pick = pick;
     this.beginPartDrag = beginPartDrag;
     this.hoverPart = hoverPart;
+    this.worktopHover = worktopHover;
     this.ambiguousTouch = ambiguousTouch;
     this.selectRegion = selectRegion;
     this.zoomChange = zoomChange;
@@ -175,18 +176,23 @@ class MapView {
     this.rotationPart = rotationPart;
     this.joinedEdges = joinedEdges;
     this.availableEdges = availableEdges;
+    if (!availableEdges && this.hoverCanvas) {
+      this.clearWorktopHover();
+      this.hoverCanvas.remove();
+      this.hoverCanvas = null;
+    }
     this.mobileScope = mobileScope;
     if (!rotationPart) this.rotationHandle.hidden = true;
     this.requestDraw();
   }
 
-  guideAt(point, padding, target) {
-    if (!this.availableEdges?.length) return null;
+  guideAt(point, padding, target, edges = this.availableEdges) {
+    if (!edges?.length) return null;
     // Prefer the painted line at a shared vertex without stealing a tap on a closer, blocked side.
     const raw = target ? Math.min(...deskGeometry(target).joints.map(seam => distanceToDeskJoint(point, seam))) : Infinity;
     let distance = Math.min(padding, raw + 1 / this.boardScale);
     let closest;
-    for (const edge of this.availableEdges) {
+    for (const edge of edges) {
       const gap = distanceToDeskJoint(point, edge.seam);
       if (gap > distance) continue;
       if (gap === distance && closest && edge.targetId !== target?.id) continue;
@@ -350,6 +356,7 @@ class MapView {
     this.canvas.addEventListener("wheel", event => {
       event.preventDefault();
       if (this.pointers.size) return;
+      if (this.worktopPointer) this.worktopPointer = { clientX: event.clientX, clientY: event.clientY };
       const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
       this.zoomAt(Math.exp(-pixels * 0.0016), this.screenPoint(event));
     }, { passive: false });
@@ -385,9 +392,11 @@ class MapView {
       return Boolean(frame);
     };
     window.addEventListener("resize", this.checkGestureFrame);
+    window.addEventListener("blur", () => this.clearWorktopHover());
     window.visualViewport?.addEventListener("resize", this.checkGestureFrame);
     window.screen?.orientation?.addEventListener("change", this.checkGestureFrame);
     document.addEventListener("pointerdown", event => {
+      this.clearWorktopHover();
       suppressTouchClick = event.pointerType === "touch" && event.button === 0 && isMapSurface(event.target);
       if (event.pointerType === "touch" && this.pointers.size && !isMapSurface(event.target)) {
         frame = null;
@@ -441,11 +450,12 @@ class MapView {
       const rect = this.canvas.getBoundingClientRect();
       const next = this.screenPoint(event, rect);
       if (!contact) {
-        if (event.pointerType === "mouse") {
+        if (event.pointerType === "mouse" && !event.buttons && !this.pointers.size) {
+          this.trackWorktopHover(event);
           const point = this.toFloor(next);
           this.canvas.classList.toggle("is-spot-hovered", Boolean(this.seatTargetAt(point)));
           this.canvas.classList.toggle("is-desk-grabbable", Boolean(this.hoverPart(point)));
-        }
+        } else this.clearWorktopHover();
         return;
       }
       if (!this.checkGestureFrame()) return;
@@ -485,11 +495,13 @@ class MapView {
       this.canvas.classList.toggle("is-panning", this.moved);
     });
     this.canvas.addEventListener("pointerleave", () => {
+      this.clearWorktopHover();
       this.canvas.classList.remove("is-spot-hovered", "is-desk-grabbable");
       if (!this.pointers.size) this.hoverPart(null);
     });
 
     const finishPointer = event => {
+      if (event.type !== "pointerup") this.clearWorktopHover();
       if (!this.pointers.has(event.pointerId)) return;
       const valid = this.checkGestureFrame();
       this.pointers.delete(event.pointerId);
@@ -726,7 +738,113 @@ class MapView {
     requestAnimationFrame(() => {
       this.drawQueued = false;
       this.draw();
+      this.drawWorktopHover();
     });
+  }
+
+  clearWorktopHover() {
+    this.worktopPointer = null;
+    if (this.hoverCanvas) this.hoverCanvas.hidden = true;
+  }
+
+  trackWorktopHover(event) {
+    if (!this.worktopHover || !this.availableEdges) return;
+    this.worktopPointer = { clientX: event.clientX, clientY: event.clientY };
+    if (this.hoverQueued || this.drawQueued) return;
+    this.hoverQueued = true;
+    requestAnimationFrame(() => {
+      this.hoverQueued = false;
+      if (!this.drawQueued) this.drawWorktopHover();
+    });
+  }
+
+  drawWorktopHover() {
+    const pointer = this.worktopPointer;
+    if (!pointer) return;
+    if (document.elementFromPoint(pointer.clientX, pointer.clientY) !== this.canvas) {
+      this.clearWorktopHover();
+      return;
+    }
+    // Reproject the last mouse location after a camera or sheet change, even when the mouse stays still.
+    const screen = this.screenPoint(pointer);
+    const hover = this.worktopHover(this.toFloor(screen));
+    if (!hover) {
+      if (this.hoverCanvas) this.hoverCanvas.hidden = true;
+      return;
+    }
+    if (!this.hoverCanvas) {
+      this.hoverCanvas = document.createElement("canvas");
+      this.hoverCanvas.className = "worktop-hover";
+      this.hoverCanvas.setAttribute("aria-hidden", "true");
+      this.canvas.after(this.hoverCanvas);
+    }
+    const layer = this.hoverCanvas, ctx = layer.getContext("2d");
+    if (layer.width !== this.canvas.width) layer.width = this.canvas.width;
+    if (layer.height !== this.canvas.height) layer.height = this.canvas.height;
+    layer.hidden = false;
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, layer.width, layer.height);
+    ctx.save();
+    ctx.scale(layer.width / this.width, layer.height / this.height);
+    const projection = this.screenProjection();
+    const project = point => projectMapPoint(projection, this.plan.fromBoard(point));
+    const { object, valid, seams = [] } = hover;
+    const origin = project(object);
+    const right = project({ x: object.x + 1, y: object.y });
+    const down = project({ x: object.x, y: object.y + 1 });
+    ctx.save();
+    ctx.transform(right.x - origin.x, right.y - origin.y, down.x - origin.x, down.y - origin.y, origin.x, origin.y);
+    ctx.rotate(object.rotation * Math.PI / 180);
+    useProfileFrame(ctx, profileFrame(object));
+    const dividerFrame = Number.isFinite(object.endDivider) && ctx.getTransform();
+    outlineWorktop(ctx, object.shape);
+    ctx.restore();
+    // Stroke in screen pixels so the same worktop remains legible at whole-floor and detail zoom.
+    ctx.lineJoin = "round";
+    ctx.fillStyle = valid ? "#375fd14d" : "#56677f2e";
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+    ctx.setLineDash(valid ? [] : [4, 3]);
+    ctx.strokeStyle = valid ? planInk.joined : "#596882";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (dividerFrame) {
+      ctx.save();
+      ctx.setTransform(dividerFrame);
+      const x = object.endDivider - .5;
+      ctx.beginPath();
+      ctx.moveTo(x, -.5);
+      ctx.lineTo(x, .5);
+      ctx.restore();
+      ctx.setLineDash([]);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    if (valid && seams.length) {
+      ctx.beginPath();
+      for (const seam of seams) {
+        const [a, b] = seam.map(project);
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+      }
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    const label = valid ? "클릭하여 추가" : "붙일 수 없음";
+    ctx.font = "600 12px system-ui, sans-serif";
+    const labelWidth = Math.ceil(ctx.measureText(label).width) + 16;
+    const x = screen.x + labelWidth + 14 <= this.width ? screen.x + 14 : Math.max(2, screen.x - labelWidth - 14);
+    const y = screen.y + 38 <= this.height ? screen.y + 14 : Math.max(2, screen.y - 38);
+    ctx.beginPath();
+    ctx.roundRect(x, y, labelWidth, 24, 5);
+    ctx.fillStyle = valid ? "#243e95" : "#495568";
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, x + 8, y + 12);
+    ctx.restore();
   }
 
   drawWorkstationEdges(ratio, projection) {

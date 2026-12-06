@@ -219,6 +219,7 @@ input[aria-invalid="true"] { border-color: #ad5146; }
   background: #e6eaf1;
 }
 .map-stage canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.map-stage .worktop-hover { position: absolute; inset: 0; pointer-events: none; }
 .map-stage canvas.is-spot-hovered { cursor: pointer; }
 body.is-placing-spot .map-stage canvas { cursor: crosshair; }
 body.is-layout-editing .map-stage canvas { cursor: pointer; }
