@@ -349,7 +349,7 @@ function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
   const rear = addingRearWorktop(edit);
   const edgeFit = edit.edgeFit;
   layoutUI["rear-next"].disabled = state.busy || !availableEdges?.length;
-  layoutUI["step-label"].hidden = Boolean(edgeFit);
+  layoutUI["step-label"].hidden = Boolean(edgeFit || rear);
   layoutUI["snap-edge"].setAttribute("aria-pressed", String(Boolean(edgeFit)));
   layoutUI["snap-next"].hidden = !edgeFit || !(placement?.choices > 1);
   layoutUI["place-rotation"].hidden = Boolean(edgeFit) || edit.action !== "add" || edit.adding !== "desk";
