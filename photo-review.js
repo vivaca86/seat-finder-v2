@@ -199,10 +199,14 @@ async function readPhotoProposal(event) {
   event.target.value = "";
   const photo = state.photoEdit, floor = state.floor;
   if (!file || !photo || state.busy) return;
+  const request = (photo.fileRequest ?? 0) + 1;
+  Object.assign(photo, { fileRequest: request, proposal: null, showDraft: false });
+  showPhotoReview("선택한 시안을 확인하고 있습니다.");
+  const current = () => state.photoEdit === photo && state.floor === floor && photo.fileRequest === request;
   try {
     if (file.size > 1050000) throw new Error("Large proposal");
     const data = JSON.parse(await file.text());
-    if (state.photoEdit !== photo || state.floor !== floor) return;
+    if (!current()) return;
     if (!data || data.site !== "seat-finder-v2" || !Number.isSafeInteger(data.baseRevision) || data.baseRevision < 0 ||
         !data.layout || !Object.hasOwn(data.layout, "objects")) {
       throw new Error("Invalid proposal");
@@ -224,7 +228,7 @@ async function readPhotoProposal(event) {
     Object.assign(photo, { proposal: { baseRevision: data.baseRevision, layout }, showDraft: true, phase: null });
     showPhotoReview("불러온 시안입니다. 배치를 확인한 뒤 적용할 수 있습니다.");
   } catch {
-    if (state.photoEdit === photo) showPhotoReview("시안 파일을 읽을 수 없습니다. 받아 둔 JSON 시안을 선택해 주세요.", "error");
+    if (current()) showPhotoReview("시안 파일을 읽을 수 없습니다. 받아 둔 JSON 시안을 선택해 주세요.", "error");
   }
 }
 

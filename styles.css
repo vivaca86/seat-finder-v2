@@ -520,6 +520,8 @@ body[data-mode="register"] .guide-nav .search-wrap { display: none; }
   .map-message { bottom: 18px; }
   .app-sheet { flex: 0 1 auto; max-height: 50%; margin-top: -8px; border: 1px solid var(--border); border-width: 1px 0 0; border-radius: 21px 21px 0 0; box-shadow: 0 -3px 22px #1b2d4708; }
   .is-sheet-expanded .app-sheet, .app-sheet:has(.floor-list:not([hidden])) { max-height: 62%; }
+  .app-sheet:has(#search-result .seat-list) { max-height: 62%; }
+  .find-panel .seat-list { max-height: none; overflow: visible; }
   .sheet-grip { flex: none; display: grid; width: 100%; height: 20px; place-items: center; padding: 0; border: 0; background: white; }
   .sheet-grip span { display: block; width: 32px; height: 3.5px; border-radius: 10px; background: #cbd1dc; }
   .sheet-scroll { padding: 1px max(19px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(19px,env(safe-area-inset-left)); }

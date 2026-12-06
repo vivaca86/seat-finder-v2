@@ -116,9 +116,25 @@ async function undoFloorChange(confirmation) {
     }
     if (result.affected) {
       const dialog = document.getElementById("undo-dialog");
-      document.getElementById("undo-impact").textContent =
-        `${floor}층에서 되돌리면 등록 번호 ${result.affected.length}개가 바뀝니다.`;
-      document.getElementById("undo-codes").textContent = result.affected.join(", ");
+      let summary, details;
+      if (result.sharedReview) {
+        const before = validateSeatData(JSON.parse(result.sharedReview.before), floor);
+        const after = validateSeatData(JSON.parse(result.sharedReview.after), floor);
+        const nextSeats = new Map(after.seats.map(seat => [seat.id, seat]));
+        const moved = before.seats.filter(seat => {
+          const next = nextSeats.get(seat.id);
+          return next && !seat.areaId && !next.areaId && !sameSeatCoordinates(seat, next);
+        });
+        summary = `${floor}층 v${revision}은 이번 편집에서 직접 저장한 버전이 아닙니다. 아래 변경을 되돌릴까요?`;
+        details = recoveryImpact(before, after, floor);
+        if (moved.length) details.push(`좌석 위치 복원 ${moved.length}개 · ${moved.map(seat => seat.code).join(", ")}`);
+        if (!details.length) details.push("도면 요소와 등록 좌석은 같으며 이전 저장 기록을 복원합니다.");
+      } else {
+        summary = `${floor}층에서 되돌리면 등록 번호 ${result.affected.length}개가 바뀝니다.`;
+        details = result.affected;
+      }
+      document.getElementById("undo-impact").textContent = summary;
+      document.getElementById("undo-codes").replaceChildren(...details.map(line => element("li", "", line)));
       dialog.returnValue = "";
       dialog.addEventListener("close", () => {
         if (dialog.returnValue === "undo") void undoFloorChange({ floor, revision });
@@ -320,6 +336,7 @@ async function submitEditorPassword(event) {
 }
 
 function receiveSeatSync({ status, records }) {
+  if (status === "ready") Object.assign(seatSync, { lastReceivedAt: new Date(), waitingForServer: false });
   for (const [floor, record] of records) {
     const current = seatSync.records.get(floor);
     if (current && current.revision > record.revision) records.set(floor, current);
@@ -522,7 +539,7 @@ async function startSeatSync() {
   syncUI.undo.addEventListener("click", () => void undoFloorChange());
   renderSeatSync();
   try {
-    seatSync.store = await import("./cloud-store.js?v=editor-refresh-2");
+    seatSync.store = await import("./cloud-store.js?v=shared-undo-1");
     seatSync.store.watchLayouts(receiveSeatSync);
   } catch {
     setSeatEditor(false);

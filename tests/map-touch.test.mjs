@@ -25,6 +25,29 @@ function mapWithSeats(spots, registered = []) {
   return { view, start, selections };
 }
 
+test("a frame projects every pin without measuring the DOM per pin and keeps one visible keyboard target", () => {
+  const view = Object.create(MapView.prototype);
+  const marker = (id, x, y, extra) => ({ point: { id, x, y, ...extra },
+    node: { style: {}, classList: { toggle() {} }, tabIndex: -1 } });
+  const a = marker("a", 4, 10), b = marker("b", 12, 10, { active: true }), c = marker("c", 11, 17);
+  const draft = marker("draft", 11, 10, { draft: true }), far = marker("far", 90, 10);
+  view.markers = new Map([a, b, c, draft, far].map(m => [m.point.id, m]));
+  const projection = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+  view.positionMarkers(projection, 40, 40);
+  assert.deepEqual([...view.markers.values()].filter(m => m.node.tabIndex === 0), [b]);
+  assert.equal(view.adjacentMarker(b, "ArrowLeft"), a);
+  assert.equal(view.adjacentMarker(b, "ArrowDown"), c);
+  assert.equal(view.adjacentMarker(b, "ArrowRight"), null);
+  view.setKeyboardMarker(a);
+  view.positionMarkers(projection, 40, 40);
+  assert.equal(view.keyboardMarker, a);
+  view.positionMarkers({ ...projection, e: -10 }, 40, 40);
+  assert.equal(view.keyboardMarker, b);
+  assert.equal(a.node.tabIndex, -1);
+  view.positionMarkers({ ...projection, f: 100 }, 40, 40);
+  assert.equal(view.keyboardMarker, null);
+});
+
 test("a touch selects the closest free or registered chair center under overlapping buttons", () => {
   const a = { id: "8N1", x: 0, y: 0 }, b = { id: "8N2", x: 12, y: 0 };
   const free = { id: "free", x: 6, y: 2 };

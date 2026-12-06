@@ -332,6 +332,17 @@ class MapView {
   }
 
   bindControls() {
+    this.markerLayer.addEventListener("focusin", event => {
+      const marker = this.markers.get(event.target.dataset.seatId);
+      if (marker) this.setKeyboardMarker(marker);
+    });
+    this.markerLayer.addEventListener("keydown", event => {
+      if (event.altKey || event.metaKey || event.ctrlKey || !event.key.startsWith("Arrow")) return;
+      const marker = this.markers.get(event.target.dataset.seatId);
+      if (!marker?.screen) return;
+      event.preventDefault();
+      this.adjacentMarker(marker, event.key)?.node.focus({ preventScroll: true });
+    });
     this.canvas.addEventListener("wheel", event => {
       event.preventDefault();
       if (this.regionDrag || this.partDrag) return;
@@ -487,6 +498,10 @@ class MapView {
 
   setMarkers(seats, activeId, draft, select) {
     this.selectMarker = select;
+    if (this.keyboardActiveId !== activeId && !this.markerLayer.contains(document.activeElement)) {
+      this.setKeyboardMarker(null);
+    }
+    this.keyboardActiveId = activeId;
     this.activePoint = draft ?? seats.find(seat => seat.id === activeId);
     // Older registrations may only store the chair's floor coordinate.
     this.activeSpotId = this.activePoint?.spotId ?? (this.activePoint?.id && !this.activePoint.removal ?
@@ -504,6 +519,8 @@ class MapView {
           node.setAttribute("aria-hidden", "true");
         } else {
           node.type = "button";
+          node.dataset.seatId = point.id;
+          node.tabIndex = -1;
           node.addEventListener("click", () => this.selectMarker(point.id));
         }
         const label = document.createElement("span");
@@ -598,15 +615,47 @@ class MapView {
     ctx.restore();
   }
 
-  position(node, point, forceHidden = false) {
-    this.positionOnScreen(node, this.toScreen(point), forceHidden);
+  setKeyboardMarker(marker) {
+    if (this.keyboardMarker === marker) return;
+    if (this.keyboardMarker) this.keyboardMarker.node.tabIndex = -1;
+    this.keyboardMarker = marker;
+    if (marker) marker.node.tabIndex = 0;
   }
 
-  positionOnScreen(node, { x, y }, forceHidden = false) {
-    node.hidden = forceHidden || x < 0 || y < 0 || x > this.width || y > this.height;
+  adjacentMarker(from, key) {
+    const horizontal = key === "ArrowLeft" || key === "ArrowRight";
+    const sign = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
+    let closest = null, best = Infinity;
+    for (const marker of this.markers.values()) {
+      if (marker.point.draft || marker.node.hidden || !marker.screen) continue;
+      const dx = marker.screen.x - from.screen.x, dy = marker.screen.y - from.screen.y;
+      const along = sign * (horizontal ? dx : dy), across = Math.abs(horizontal ? dy : dx);
+      if (along <= .01) continue;
+      const distance = Math.hypot(along, across) + 2 * across;
+      if (distance < best) { closest = marker; best = distance; }
+    }
+    return closest;
+  }
+
+  positionOnScreen(node, { x, y }, width, height) {
+    node.hidden = x < 0 || y < 0 || x > width || y > height;
+    if (node.hidden) return;
     node.style.left = `${x}px`;
     node.style.top = `${y}px`;
     node.classList.toggle("label-below", y < 52);
+  }
+
+  positionMarkers(projection, width, height) {
+    let first = null, active = null, current = null;
+    for (const marker of this.markers.values()) {
+      marker.screen = projectMapPoint(projection, marker.point);
+      this.positionOnScreen(marker.node, marker.screen, width, height);
+      if (marker.node.hidden || marker.point.draft) continue;
+      first ??= marker;
+      if (marker.point.active) active = marker;
+      if (marker === this.keyboardMarker) current = marker;
+    }
+    this.setKeyboardMarker(current ?? active ?? first);
   }
 
   requestDraw() {
@@ -735,14 +784,16 @@ class MapView {
     ctx.transform(projection.a, projection.b, projection.c, projection.d, projection.e, projection.f);
     const labels = this.boardScale >= 1.7 ? this.seatLabels ?? [] : [];
     const reserved = [];
-    for (const { node, point } of this.markers.values()) this.position(node, point);
-    const origin = this.canvas.getBoundingClientRect();
-    const reserve = rect => reserved.push({ x: rect.left + rect.width / 2 - origin.left,
-      y: rect.top + rect.height / 2 - origin.top, w: rect.width, h: rect.height });
-    for (const { node, label } of labels.length ? this.markers.values() : []) {
-      if (node.hidden) continue;
-      reserve(node.getBoundingClientRect());
-      if (!label.hidden) reserve(label.getBoundingClientRect());
+    this.positionMarkers(projection, width, height);
+    if (labels.length) {
+      const origin = this.canvas.getBoundingClientRect();
+      const reserve = rect => reserved.push({ x: rect.left + rect.width / 2 - origin.left,
+        y: rect.top + rect.height / 2 - origin.top, w: rect.width, h: rect.height });
+      for (const { node, label } of this.markers.values()) {
+        if (node.hidden) continue;
+        reserve(node.getBoundingClientRect());
+        if (!label.hidden) reserve(label.getBoundingClientRect());
+      }
     }
     const desks = this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview,
       { activeSpotId: this.activeSpotId, boardScale: this.boardScale, viewport: this.visibleBoard() });
@@ -785,9 +836,10 @@ class MapView {
     }
     this.areaLabel.hidden = !this.landmarkArea;
     if (this.landmarkArea) {
-      const { x, y, width, height } = this.landmarkArea.bounds;
-      const a = projectMapPoint(projection, { x, y }), b = projectMapPoint(projection, { x: x + width, y: y + height });
-      this.positionOnScreen(this.areaLabel, { x: (a.x + b.x) / 2, y: Math.min(a.y, b.y) });
+      const bounds = this.landmarkArea.bounds;
+      const a = projectMapPoint(projection, bounds);
+      const b = projectMapPoint(projection, { x: bounds.x + bounds.width, y: bounds.y + bounds.height });
+      this.positionOnScreen(this.areaLabel, { x: (a.x + b.x) / 2, y: Math.min(a.y, b.y) }, width, height);
     }
     this.drawMiniMap(ratio);
   }

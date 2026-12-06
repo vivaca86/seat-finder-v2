@@ -7,7 +7,7 @@ import {
   serverTimestamp, setDoc, startAfter
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { planFloorRestore, planFloorUndo } from "./floor-history.js?v=history-1";
+import { planFloorRestore, planFloorUndo } from "./floor-history.js?v=shared-undo-1";
 
 const app = initializeApp(firebaseConfig, "seat-finder-v2");
 const auth = initializeAuth(app, { persistence: inMemoryPersistence });
@@ -106,7 +106,7 @@ export async function enableEditor(token, entryProtocol) {
     throw Object.assign(new Error("Open the current editor to enter a password."), { code: "editor-update-required" });
   }
   disableEditor();
-  const attempt = {};
+  const attempt = { savedRevisions: new Map() };
   editorAttempt = attempt;
   try {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
@@ -174,12 +174,22 @@ async function writeFloorVersion(transaction, reference, current, result, clearU
   if (clearUndo) transaction.delete(undo);
   else transaction.set(undo, { layout: current?.layout ?? null, imports: current?.imports ?? [], revision: result.record.revision });
   transaction.set(reference, result.record);
+  return { ...result, committed: true };
+}
+
+async function commitFloorChange(floor, update) {
+  const session = editorAttempt;
+  const result = await runTransaction(database, update);
+  if (result.committed && session?.verified && editorAttempt === session) {
+    const revision = result.record.revision;
+    if (revision > (session.savedRevisions.get(floor) ?? 0)) session.savedRevisions.set(floor, revision);
+  }
   return result;
 }
 
 export function updateCloudFloor(floor, update, importIds = []) {
   const reference = doc(sharedFloors, floor);
-  return runTransaction(database, async transaction => {
+  return commitFloorChange(floor, async transaction => {
     const existing = (await transaction.get(reference)).data();
     const imports = existing?.imports ?? [];
     if (importIds.length && imports.includes(importIds[0])) return { record: existing };
@@ -201,7 +211,8 @@ export function undoCloudFloor(floor, revision, emptyLayout, confirmed = false) 
   return runTransaction(database, async transaction => {
     const [current, previous] = await Promise.all([transaction.get(reference), transaction.get(undo)]);
     const existing = current.data();
-    const result = planFloorUndo(existing, previous.data(), revision, emptyLayout, confirmed);
+    const ownChange = editorAttempt?.savedRevisions.get(floor) === revision;
+    const result = planFloorUndo(existing, previous.data(), revision, emptyLayout, confirmed, ownChange);
     if (!result.record) return result;
     return writeFloorVersion(transaction, reference, existing, result, true);
   });
@@ -209,7 +220,7 @@ export function undoCloudFloor(floor, revision, emptyLayout, confirmed = false) 
 
 export function restoreCloudFloor(floor, expectedRevision, source, validate) {
   const reference = doc(sharedFloors, floor);
-  return runTransaction(database, async transaction => {
+  return commitFloorChange(floor, async transaction => {
     const current = (await transaction.get(reference)).data();
     const result = planFloorRestore(floor, current, expectedRevision, source, validate);
     if (!result.record || result.unchanged) return result;

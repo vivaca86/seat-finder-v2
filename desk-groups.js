@@ -55,6 +55,22 @@ function groupableLayoutSelection(selection) {
   return selection.filter(({ ref }) => !ref.legacySeatId && (ref.kind === "seat" || groupFurniture.has(ref.kind)));
 }
 
+function groupsForSelection(groups, selection) {
+  return groups.filter(group => selection.some(({ ref }) => deskGroupContains(group, ref)));
+}
+
+function groupWithoutDesk(group, desk) {
+  return { ...group, parts: group.parts.filter(id => id !== desk.id), spots: group.spots.filter(id => id !== desk.spotId) };
+}
+
+function detachSelectedDesk(layout, selection) {
+  const desk = selection.length === 1 && selection[0].object;
+  const group = desk?.kind === "desk" && layout.groups.find(item => item.parts.includes(desk.id));
+  if (!group) return { error: "분리할 책상과 묶음을 다시 선택해 주세요." };
+  layout.groups = layout.groups.map(item => item === group ? groupWithoutDesk(item, desk) : item);
+  return { selected: [selection[0].ref] };
+}
+
 function storeDeskGroup(layout, selection, id) {
   const eligible = groupableLayoutSelection(selection);
   if (eligible.length < 2 || !eligible.some(({ object }) => canGroupFurniture(object))) {

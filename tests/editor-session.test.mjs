@@ -3,6 +3,7 @@ import { webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { planFloorUndo, planFloorRestore } from "../floor-history.js";
 
 const read = file => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 const storeSource = read("cloud-store.js").replace(/^import [^;]+;$/gm, "").replace(/^export /gm, "");
@@ -19,7 +20,7 @@ function storeFixture(browser = {}) {
   const behavior = { write: async () => {}, remove: async () => {} };
   let nextUid = 0;
   const memory = {};
-  const api = runInNewContext(storeSource + "\n({enableEditor,disableEditor,watchEditor,settled:()=>authQueue})", {
+  const api = runInNewContext(storeSource + "\n({enableEditor,disableEditor,watchEditor,updateCloudFloor,undoCloudFloor,restoreCloudFloor,settled:()=>authQueue})", {
     firebaseConfig: {}, initializeApp: () => ({}), getFirestore: () => ({}), collection: () => ({}),
     inMemoryPersistence: memory, initializeAuth: (_, options) => {
       assert.equal(options.persistence, memory); return auth;
@@ -33,6 +34,49 @@ function storeFixture(browser = {}) {
   });
   return { api, auth, grants, removed, behavior };
 }
+
+test("only this editor session's committed writes receive quick undo across no-ops, failures and re-entry", async () => {
+  const records = new Map(), empty = { seats: [], objects: [] };
+  const floorsPath = "sites/seat-finder/floors/6";
+  const floorUndoPath = "sites/seat-finder/undo/6";
+  const ref = (parent, ...parts) => ({ id: parts.at(-1), path: [...(parent?.path ? [parent.path] : []), ...parts].join("/") });
+  const tx = { get: async r => ({ data: () => records.get(r.path) }), set: (r, v) => records.set(r.path, v), delete: r => records.delete(r.path) };
+  let failCommit = false;
+  const { api } = storeFixture({ collection: ref, doc: ref, planFloorUndo, planFloorRestore, runTransaction: async (_, operation) => {
+    const result = await operation(failCommit ? { ...tx, set() {}, delete() {} } : tx);
+    if (failCommit) throw Error("Offline");
+    return result;
+  } });
+  await api.enableEditor("fixture", "fresh-entry");
+  const layout = { ...empty, objects: [{ id: "table" }] };
+  const saved = await api.updateCloudFloor("6", () => ({ layout }));
+  assert.equal(saved.record.revision, 1);
+  const ownUndo = await api.undoCloudFloor("6", 1, empty);
+  assert.equal(ownUndo.record.revision, 2);
+
+  const external = { layout: JSON.stringify(layout), revision: 3, imports: ["import-a"] };
+  records.set(floorsPath, external);
+  records.set(floorUndoPath, { ...ownUndo.record, revision: 3 });
+  await api.updateCloudFloor("6", l => ({ layout: l }));
+  await api.updateCloudFloor("6", () => assert.fail("already imported"), ["import-a"]);
+  await api.restoreCloudFloor("6", 3, external, () => "");
+  assert.ok((await api.undoCloudFloor("6", 3, empty)).sharedReview);
+  assert.equal(records.get(floorsPath), external);
+
+  failCommit = true;
+  await assert.rejects(api.updateCloudFloor("6", () => ({ layout: empty })), /Offline/);
+  failCommit = false;
+  const next = { ...external, revision: 4, layout: JSON.stringify(empty) };
+  records.set(floorsPath, next);
+  records.set(floorUndoPath, { ...external, revision: 4 });
+  assert.ok((await api.undoCloudFloor("6", 4, empty)).sharedReview);
+  await api.restoreCloudFloor("6", 4, external, () => "");
+  api.disableEditor();
+  await api.settled();
+  await api.enableEditor("fixture", "fresh-entry");
+  assert.ok((await api.undoCloudFloor("6", 5, empty)).sharedReview);
+  assert.equal(records.get(floorsPath).revision, 5);
+});
 
 test("every entry submits its supplied credential; a cleared anonymous identity can be reused", async () => {
   const { api, auth, grants, removed, behavior } = storeFixture();

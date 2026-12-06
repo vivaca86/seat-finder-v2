@@ -11,6 +11,7 @@ function locateSeat(seat, { fillInput = true, showWholeFloor = true } = {}) {
   state.selectedId = seat.id;
   if (fillInput) ui.search.value = seat.code;
   showMessage(ui.searchMessage, "");
+  showMessage(ui.spotMessage, "");
   ui.search.removeAttribute("aria-invalid");
   renderFind();
   renderPins();
@@ -183,7 +184,7 @@ function bindSeatInspector() {
     const id = event.target.closest("button")?.dataset.seatId;
     const seat = state.seats.find(entry => entry.id === id);
     if (!seat || state.mode !== "find") return;
-    locateSeat(seat);
+    chooseFindSeat(seat);
     (smallScreen.matches ? inspector["sheet-grip"] : ui.canvas).focus({ preventScroll: true });
   });
   inspector["sheet-grip"].addEventListener("click", () => {

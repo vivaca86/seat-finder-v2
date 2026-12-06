@@ -24,11 +24,18 @@ class Matrix {
   }
 }
 
-const sources = ["workstations.js", "desk-placement.js", "floor-objects.js", "layout-editor.js"].map(file =>
+const sources = ["workstations.js", "desk-placement.js", "floor-objects.js", "desk-groups.js", "layout-editor.js"].map(file =>
   readFileSync(new URL(`../${file}`, import.meta.url), "utf8"));
-const { fit, geom, overlaps, neighbor, rearFootprintAt, workstationFromMatrix, mirrorWorktop } = runInNewContext(sources.join("\n") +
-  "\n({ fit: rearWorktopPlacement, geom: deskGeometry, overlaps: deskOutlinesOverlap, neighbor: joinedNeighbor, rearFootprintAt, workstationFromMatrix, mirrorWorktop })",
-{ DOMMatrix: Matrix, document: { getElementById: () => null } });
+const identity = ({ x, y }) => ({ x, y });
+const plan = { toBoard: identity, fromBoard: identity, floorZone: () => "8N",
+  seatPart: spot => ({ kind: "seat", ...identity(spot), width: 6, height: 5, rotation: 0 }) };
+const { fit, geom, overlaps, neighbor, rearFootprintAt, workstationFromMatrix, mirrorWorktop,
+  layoutPlacement, selectedLayoutItems, storeLayoutPlacement, newSpotPlacementError } = runInNewContext(sources.join("\n") +
+  "\n({ fit: rearWorktopPlacement, geom: deskGeometry, overlaps: deskOutlinesOverlap, neighbor: joinedNeighbor, rearFootprintAt," +
+  "workstationFromMatrix, mirrorWorktop, layoutPlacement, selectedLayoutItems, storeLayoutPlacement, newSpotPlacementError })",
+{ DOMMatrix: Matrix, document: { getElementById: () => null }, mapView: { plan },
+  allSeatSpots: layout => layout.customSpots, claimedSpotId: seat => seat.spotId,
+  spotAlreadyMarked: (point, seats, spots) => [...seats, ...spots].some(p => Math.hypot(p.x - point.x, p.y - point.y) < .01) });
 const desk = Object.freeze({ id: "a", kind: "desk", shape: "joined-workstation",
   spotId: "chair-a", x: 134, y: 213, width: 21.54, height: 13.27, rotation: 117, worktopShear: -.184 });
 const base = { parts: [desk], spots: [geom(desk).chair] };
@@ -168,4 +175,56 @@ test("the empty corner of an oval table's bounding box is free", () => {
     x: b.right + 39, y: b.bottom + 39, width: 80, height: 80, rotation: 0 };
   assert.ok(fit(desk, 0, strip, { ...base, parts: [desk, table] }).object);
   assert.ok(fit(desk, 0, strip, { ...base, parts: [desk, { ...table, x: first.x, y: first.y }] }).error);
+});
+
+test("moving a registered chair by its pin carries the desk and keeps the number at the chair", () => {
+  const spot = { ...geom(desk).chair, id: desk.spotId, zone: "8N" };
+  const layout = { objects: [desk], customSpots: [spot], seats: [{ ...spot, id: "reg", spotId: spot.id, code: "8N49" }] };
+  const selected = selectedLayoutItems(layout, [{ kind: "seat", id: spot.id }]);
+  const destination = { x: 180, y: 240 };
+  const move = { action: "move", snapDistance: 15 };
+  const result = layoutPlacement(move, destination, selected, layout);
+  assert.equal(result.error, "");
+  assert.equal(result.items.length, 2);
+  storeLayoutPlacement(layout, result.items);
+  samePoint(geom(layout.objects[0]).chair, destination);
+  samePoint(layout.seats[0], destination);
+  samePoint(layout.customSpots[0], destination);
+  assert.equal(layout.objects[0].spotId, spot.id);
+  assert.equal(layout.seats[0].code, "8N49");
+  assert.equal(layout.seats[0].spotId, spot.id);
+  // Even a chair that an older editor displaced is reattached at the explicitly chosen point.
+  layout.customSpots[0].x += 12;
+  layout.seats[0].x += 12;
+  const again = layoutPlacement(move, destination, selectedLayoutItems(layout, [{ kind: "seat", id: spot.id }]), layout);
+  samePoint(geom(again.items.find(item => item.object.kind === "desk").object).chair, destination);
+});
+
+test("a chair cannot be moved onto another workstation, or apart from its unselected desk in a group move", () => {
+  const other = { ...desk, id: "other", spotId: "chair-b", x: desk.x + 60 };
+  const spot = { ...geom(desk).chair, id: desk.spotId };
+  const cabinet = { kind: "cabinet", id: "cabinet", x: 400, y: 380, width: 10, height: 5, rotation: 0 };
+  const layout = { objects: [desk, other, cabinet], customSpots: [spot], seats: [] };
+  const selected = selectedLayoutItems(layout, [{ kind: "seat", id: spot.id }]);
+  const point = geom(other).matrix.transformPoint({ x: 0, y: .25 });
+  assert.ok(layoutPlacement({ action: "move", snapDistance: 15 }, point, selected, layout).error);
+  const partial = selectedLayoutItems(layout, [selected[0].ref, { kind: "cabinet", id: cabinet.id }]);
+  assert.match(layoutPlacement({ action: "move", snapDistance: 0 }, { x: 150, y: 120 }, partial, layout).error, /책상도 함께/);
+});
+
+test("desk and standalone seat placement respect fixed facilities but allow room interiors and round furniture corners", () => {
+  const fixed = { kind: "elevator", id: "lift", x: 260, y: 260, width: 28, height: 30, rotation: 35 };
+  const floor = { seats: [], customSpots: [], objects: [] };
+  const add = { action: "add", adding: "desk", snapDistance: 10, newSpotId: "new-chair" };
+  for (const kind of ["elevator", "stairs", "opening", "wall", "pillar", "table", "sofa"]) {
+    floor.objects = [{ ...fixed, kind }];
+    assert.ok(layoutPlacement(add, fixed, [], floor).error, kind);
+    assert.ok(newSpotPlacementError(fixed, floor), kind);
+  }
+  floor.objects = [{ ...fixed, kind: "room" }];
+  assert.equal(layoutPlacement(add, fixed, [], floor).error, "");
+  assert.equal(newSpotPlacementError(fixed, floor), "");
+  floor.objects = [{ ...fixed, kind: "table", width: 40, height: 40, shape: "oval", rotation: 0 }];
+  assert.equal(newSpotPlacementError({ x: 279, y: 279 }, floor), "");
+  assert.ok(newSpotPlacementError({ x: 280.5, y: 260 }, floor));
 });

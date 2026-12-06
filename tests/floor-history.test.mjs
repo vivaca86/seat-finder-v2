@@ -9,14 +9,14 @@ const record = seats => ({ layout: JSON.stringify({ ...empty, seats }), imports:
 test("undoing a first import lists every affected code before returning a writable record", () => {
   const current = record([seat, { ...seat, id: "seat-b", code: "6N2" }]);
   const previous = { layout: null, imports: [], revision: 8 };
-  assert.deepEqual(planFloorUndo(current, previous, 8, empty), { affected: ["6N1 삭제", "6N2 삭제"] });
+  assert.deepEqual(planFloorUndo(current, previous, 8, empty, false, true), { affected: ["6N1 삭제", "6N2 삭제"] });
   assert.deepEqual(planFloorUndo(current, previous, 8, empty, true).record,
     { layout: JSON.stringify(empty), imports: [], revision: 9 });
 });
 
 test("a confirmed rename restores exact prior data only for the reviewed revision", () => {
   const current = record([{ ...seat, code: "6N3" }]), previous = record([seat]);
-  assert.deepEqual(planFloorUndo(current, previous, 8, empty), { affected: ["6N3 → 6N1"] });
+  assert.deepEqual(planFloorUndo(current, previous, 8, empty, false, true), { affected: ["6N3 → 6N1"] });
   assert.deepEqual(planFloorUndo(current, previous, 8, empty, true).record, { ...previous, revision: 9 });
   assert.ok(planFloorUndo({ ...current, revision: 9 }, previous, 8, empty, true).error);
   assert.ok(planFloorUndo(current, undefined, 8, empty, true).error);
@@ -25,14 +25,23 @@ test("a confirmed rename restores exact prior data only for the reviewed revisio
 test("undoing a move or recovering a deleted number preserves the original roster and links", () => {
   const previous = record([seat]);
   for (const current of [record([{ ...seat, x: 30 }]), record([])]) {
-    assert.deepEqual(planFloorUndo(current, previous, 8, empty).record, { ...previous, revision: 9 });
+    assert.deepEqual(planFloorUndo(current, previous, 8, empty, false, true).record, { ...previous, revision: 9 });
   }
 });
 
 test("undo requires review when a retained number would move to another chair", () => {
   const current = record([seat]), previous = record([{ ...seat, spotId: "chair-2" }]);
-  assert.deepEqual(planFloorUndo(current, previous, 8, empty), { affected: ["6N1 좌석 연결 변경"] });
+  assert.deepEqual(planFloorUndo(current, previous, 8, empty, false, true), { affected: ["6N1 좌석 연결 변경"] });
   assert.equal(planFloorUndo(current, previous, 8, empty, true).record.layout, previous.layout);
+});
+
+test("an unknown change always returns both versions for review and cannot overwrite a newer change", () => {
+  const before = record([{ ...seat, x: 100 }]), previous = record([seat]);
+  const preview = planFloorUndo(before, previous, 8, empty);
+  assert.deepEqual(preview, { affected: [], sharedReview: { before: before.layout, after: previous.layout } });
+  assert.ok(planFloorUndo({ ...before, revision: 9 }, previous, 8, empty, true).error);
+  assert.equal(planFloorUndo(before, previous, 8, empty, true).record.layout, previous.layout);
+  assert.ok(planFloorUndo(record([]), { ...record([]), layout: null }, 8, empty).sharedReview);
 });
 
 test("restore keeps all current numbers and links, including on a transaction retry", () => {

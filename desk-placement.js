@@ -78,21 +78,33 @@ function deskOutlinesOverlap(first, second) {
 
 function deskPlacementScene(layout, items) {
   const moved = new Set(items.map(item => item.ref?.id));
-  const parts = activeFloorParts(layout).filter(p => !moved.has(p.id) && (p.kind === "desk" || p.kind === "cabinet"));
-  const spots = allSeatSpots(layout).filter(p => !moved.has(p.id)).map(mapView.plan.toBoard);
-  return { parts, spots };
+  const fixed = activeFloorParts(layout).filter(p => !moved.has(p.id) && p.kind !== "room");
+  const parts = fixed.filter(p => p.kind === "desk" || p.kind === "cabinet");
+  const obstacles = fixed.map(part => ({ kind: part.kind, geometry: floorObstacleGeometry(part) }));
+  const movedSeats = new Set(items.flatMap(item => item.seats?.seats.map(seat => seat.id) ?? []));
+  const points = allSeatSpots(layout);
+  const spotIds = new Set(points.map(p => p.id));
+  const standalone = layout.seats.filter(seat => !seat.areaId && !movedSeats.has(seat.id) && !spotIds.has(seat.spotId));
+  const spots = [...points.filter(p => !moved.has(p.id)), ...standalone].map(mapView.plan.toBoard);
+  return { parts, spots, obstacles };
+}
+
+function chairTouchesSurface(chair, geometry) {
+  const radius = 1.6;
+  const { left, right, top, bottom } = geometry.bounds;
+  if (chair.x < left - radius || chair.x > right + radius || chair.y < top - radius || chair.y > bottom + radius) return false;
+  return insideDesk(chair, geometry) || geometry.sides.some(({ p, q }) => distanceToDeskJoint(chair, [p, q]) < radius);
 }
 
 function blockedWorkstation(items, scene) {
-  const desks = items.map(item => item.object).filter(part => part.shape === "joined-workstation");
-  if (!desks.length) return false;
   const surfaces = items.map(item => item.object).filter(part => part.kind === "desk" || part.kind === "cabinet");
   const chairs = items.filter(item => item.object.kind === "seat").map(item => item.object);
-  const fixed = scene.parts.map(deskGeometry);
   return surfaces.some(part => {
-    const shape = deskGeometry(part);
-    return fixed.some(other => deskOutlinesOverlap(shape, other)) || scene.spots.some(p => insideDesk(p, shape));
-  }) || chairs.some(p => fixed.some(surface => insideDesk(p, surface)));
+    const shape = floorObstacleGeometry(part);
+    return scene.obstacles.some(other => deskOutlinesOverlap(shape, other.geometry)) ||
+      scene.spots.some(point => chairTouchesSurface(point, shape));
+  }) || chairs.some(point => scene.obstacles.some(obstacle =>
+    obstacle.kind !== "chair" && obstacle.kind !== "seat" && chairTouchesSurface(point, obstacle.geometry)));
 }
 
 function newWorkstation(point, parts, edit) {
@@ -142,16 +154,20 @@ function workstationFromMatrix(source, m) {
 
 const curvedObstacleCache = new WeakMap();
 
-function rearWorktopObstacle(part) {
+function floorObstacleGeometry(part) {
   const cached = curvedObstacleCache.get(part);
   if (cached) return cached;
   const oval = part.kind === "pillar" || ["oval", "planter", "spiral"].includes(part.shape);
-  if (!oval && part.shape !== "east" && part.shape !== "south") return deskGeometry(part);
+  if (!oval && part.shape !== "east" && part.shape !== "south" && part.kind !== "door") return deskGeometry(part);
   // Use the visible arc of the furniture/opening, in its rotated local frame.
   // Its rectangular bounds can include an entire free corner beside a table.
   let cx = 0, cy = 0, rx = .5, ry = .5, start = 0, end = 360;
   const points = [];
-  if (!oval) {
+  if (part.kind === "door") {
+    // The door swing is a quarter ellipse about its hinge.
+    cx = -.5; cy = .5; rx = 1; ry = 1; start = -90; end = 0;
+    points.push([cx, cy]);
+  } else if (!oval) {
     points.push([-.5, -.5]);
     if (part.shape === "east") {
       cx = (part.curve ?? .5) - .5;
@@ -246,13 +262,10 @@ function rearWorktopPlacement(target, wing, shape, scene) {
   if (!isLayoutPart({ ...object, id: "preview" })) return { error: "이 책상의 크기와 방향에 맞는 상판을 만들 수 없습니다." };
   const outline = deskGeometry(object);
   const blocked = scene.parts.some(part => part !== target && (!target.id || part.id !== target.id) &&
-    part.kind !== "room" && deskOutlinesOverlap(outline, rearWorktopObstacle(part)));
+    part.kind !== "room" && deskOutlinesOverlap(outline, floorObstacleGeometry(part)));
   if (blocked) return { error: end ? "이 끝에는 다른 가구나 시설이 있습니다. 빈 끝면을 선택하세요." :
     "이 뒤쪽에는 다른 가구나 시설이 있습니다. 빈 뒷변을 선택하세요." };
-  const chairRadius = 1.6, b = outline.bounds;
-  const blocksChair = scene.spots.some(p => p.x >= b.left - chairRadius && p.x <= b.right + chairRadius &&
-    p.y >= b.top - chairRadius && p.y <= b.bottom + chairRadius && (insideDesk(p, outline) ||
-      outline.sides.some(side => distanceToDeskJoint(p, [side.p, side.q]) < chairRadius)));
+  const blocksChair = scene.spots.some(p => chairTouchesSurface(p, outline));
   if (blocksChair) {
     return { error: end ? "이 끝에는 좌석이 있습니다. 빈 끝면을 선택하세요." : "이 뒤쪽에는 좌석이 있습니다. 빈 뒷변을 선택하세요." };
   }

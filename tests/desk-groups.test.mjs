@@ -23,6 +23,56 @@ function fixture() {
   };
 }
 
+test("detaching one desk removes only its linked chair from the same group and preserves both registrations and geometry", () => {
+  const layout = fixture();
+  layout.groups.push({ id: "bank", parts: ["a", "b", "return"], spots: ["chair-a", "chair-b"] });
+  const expected = structuredClone(layout);
+  expected.groups[0] = { id: "bank", parts: ["b", "return"], spots: ["chair-b"] };
+  const detach = runInNewContext(source + "\ndetachSelectedDesk");
+  const ref = { kind: "desk", id: "a" };
+  assert.deepEqual(structuredClone(detach(layout, [{ object: layout.objects[0], ref }])), { selected: [ref] });
+  assert.deepEqual(structuredClone(layout), expected);
+});
+
+test("full ungroup describes all members and rejects a newer revision before or after confirmation", async () => {
+  const editor = readFileSync(new URL("../layout-editor.js", import.meta.url), "utf8");
+  const code = source + "\n" + editor.slice(editor.indexOf("async function saveLayoutChange"), editor.indexOf("function bindLayoutEditor"));
+  const layout = fixture();
+  layout.groups = [{ id: "bank", parts: ["a", "b", "return"], spots: ["chair-a", "chair-b"] }];
+  const ref = { kind: "desk", id: "a" }, selection = [{ ref, object: layout.objects[0] }];
+  const records = new Map([["8", { revision: 10 }]]);
+  const state = { floor: "8", groups: layout.groups, layoutEdit: { selected: [ref] } };
+  let transactions = 0, problem, serverRevision = 10, close, lastResult;
+  const nodes = { "group-title": {}, "group-impact": {}, "group-confirm": {},
+    "group-dialog": { addEventListener(_, listener) { close = listener; }, showModal() {} } };
+  const { requestGroupChange, saveLayoutChange } = runInNewContext(code + "\n({requestGroupChange,saveLayoutChange})", {
+    state, seatSync: { canEdit: true, records }, layoutUI: { ungroup: {}, group: {}, detach: {} },
+    byId: id => nodes[id], selectedLayoutItems: () => selection, setBusy() {}, renderRegistered() {}, refreshSeatData() {},
+    presentLayoutChange(message) { problem = message; },
+    updateSeatData: async update => { transactions++; lastResult = update(layout, serverRevision); return lastResult; }
+  });
+  requestGroupChange("ungroup");
+  assert.match(nodes["group-impact"].textContent, /묶음 1개.*도면 요소 3개와 좌석 점 2개/);
+  nodes["group-dialog"].returnValue = "cancel";
+  close();
+  assert.equal(transactions, 0);
+
+  requestGroupChange("ungroup");
+  records.set("8", { revision: 11 });
+  nodes["group-dialog"].returnValue = "apply";
+  close();
+  assert.match(problem, /변경/);
+  assert.equal(transactions, 0);
+
+  serverRevision = 12;
+  const expected = structuredClone(layout.groups);
+  for (const action of ["group", "detach", "ungroup"]) {
+    await saveLayoutChange(action, { revision: 11, id: "new" });
+    assert.match(lastResult.error, /묶음이 변경/);
+    assert.deepEqual(layout.groups, expected);
+  }
+});
+
 test("adding a rear worktop to a bank only appends the furniture ID", () => {
   const layout = fixture();
   layout.groups.push({ id: "bank", parts: ["a", "b"], spots: ["chair-b"] });

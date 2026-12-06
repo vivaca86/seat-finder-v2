@@ -7,24 +7,24 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=editor-workspace-1">
+  <link rel="stylesheet" href="styles.css?v=ux-review-1">
   <script defer src="workstations.js?v=end-worktops-1"></script>
-  <script defer src="desk-placement.js?v=end-worktops-2"></script>
+  <script defer src="desk-placement.js?v=ux-review-1"></script>
   <script defer src="floor-objects.js?v=end-worktops-1"></script>
   <script defer src="floor-layouts.js?v=lobby-guide-1"></script>
   <script defer src="floor-plan.js?v=lobby-guide-1"></script>
   <script defer src="seat-spots.js?v=touch-edit-2"></script>
   <script defer src="assets/floor-chairs.js"></script>
   <script defer src="assets/floor-worktops.js"></script>
-  <script defer src="map-view.js?v=rear-worktop-1"></script>
-  <script defer src="desk-groups.js?v=end-worktops-1"></script>
-  <script defer src="layout-editor.js?v=end-worktops-2"></script>
-  <script defer src="seat-sync.js?v=editor-refresh-2"></script>
+  <script defer src="map-view.js?v=ux-review-1"></script>
+  <script defer src="desk-groups.js?v=ux-review-1"></script>
+  <script defer src="layout-editor.js?v=ux-review-1"></script>
+  <script defer src="seat-sync.js?v=ux-review-1"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
   <script defer src="batch-entry.js"></script>
-  <script defer src="photo-review.js?v=lobby-guide-1"></script>
-  <script defer src="seat-inspector.js?v=editor-refresh-2"></script>
-  <script defer src="app.js?v=editor-workspace-1"></script>
+  <script defer src="photo-review.js?v=ux-review-1"></script>
+  <script defer src="seat-inspector.js?v=ux-review-1"></script>
+  <script defer src="app.js?v=ux-review-1"></script>
 </head>
 <body data-mode="find">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -67,6 +67,7 @@
                 <kbd aria-hidden="true">/</kbd>
               </div>
             </form>
+            <p id="find-connection" class="field-message" role="status" hidden></p>
             <div class="find-panel" id="find-panel" hidden>
               <p class="field-message" id="search-message" role="status" hidden></p>
               <div class="search-result" id="search-result" aria-live="polite"></div>
@@ -209,7 +210,8 @@
                 <div class="layout-row" id="app-selection-options" hidden>
                   <button type="button" class="button button-outline map-action" id="layout-edit-size" aria-controls="layout-properties">크기·회전</button>
                   <button type="button" class="button button-outline map-action" id="layout-group" hidden>책상·좌석 묶기</button>
-                  <button type="button" class="button button-outline map-action" id="layout-ungroup" hidden>묶음 해제</button>
+                  <button type="button" class="button button-outline map-action" id="layout-detach" title="책상과 그 묶음 안의 연결 의자를 함께 분리" hidden>이 책상만 분리</button>
+                  <button type="button" class="button button-outline map-action" id="layout-ungroup" aria-haspopup="dialog" hidden>묶음 전체 해제</button>
                   <button type="button" class="button button-outline map-action layout-delete" id="layout-remove">삭제</button>
                   <button type="button" class="text-button selection-clear" id="layout-clear">선택 해제</button>
                 </div>
@@ -247,19 +249,20 @@
     <section class="map-panel" id="map-panel" aria-label="6층 좌석 지도">
       <div class="map-stage" id="map-stage">
         <canvas id="floor-map" tabindex="0" aria-label="6층 좌석 지도" aria-describedby="map-keyboard"></canvas>
-        <div class="map-label-layer" aria-hidden="true">
-          <span class="map-area-label" id="map-area-label" hidden></span>
-        </div>
-        <div class="marker-layer" id="marker-layer" aria-label="등록 좌석 위치"></div>
-        <span class="map-rotation-handle" id="layout-rotate-handle" title="드래그해서 회전" aria-hidden="true" hidden>↻</span>
-        <div class="map-crosshair" aria-hidden="true"></div>
-        <div class="map-message" id="spot-message" role="status" hidden></div>
-        <span class="map-north" aria-label="도면의 북쪽"><span aria-hidden="true"></span>N</span>
         <div class="map-tools" role="group" aria-label="지도 조작">
           <button type="button" class="icon-button" id="zoom-in" aria-label="확대" title="확대"><span class="icon icon-plus" aria-hidden="true"></span></button>
           <button type="button" class="icon-button" id="zoom-out" aria-label="축소" title="축소"><span class="icon icon-minus" aria-hidden="true"></span></button>
           <button type="button" class="icon-button" id="map-reset" aria-label="전체 보기" title="전체 보기"><svg class="app-icon" aria-hidden="true"><use href="#i-locate"></use></svg></button>
         </div>
+        <div class="map-label-layer" aria-hidden="true">
+          <span class="map-area-label" id="map-area-label" hidden></span>
+        </div>
+        <span class="sr-only" id="marker-keyboard">방향키로 이웃 좌석을 탐색하고 Enter 또는 스페이스 키로 선택합니다.</span>
+        <div class="marker-layer" id="marker-layer" role="group" aria-label="등록 좌석 위치" aria-describedby="marker-keyboard"></div>
+        <span class="map-rotation-handle" id="layout-rotate-handle" title="드래그해서 회전" aria-hidden="true" hidden>↻</span>
+        <div class="map-crosshair" aria-hidden="true"></div>
+        <div class="map-message" id="spot-message" role="status" hidden></div>
+        <span class="map-north" aria-label="도면의 북쪽"><span aria-hidden="true"></span>N</span>
       </div>
     </section>
     <p class="app-notice" id="storage-message" role="alert" hidden></p>
@@ -294,10 +297,18 @@
       </div>
     </form>
   </dialog>
+  <dialog class="sync-dialog" id="group-dialog" aria-labelledby="group-title" aria-describedby="group-impact">
+    <div class="sync-heading"><h2 id="group-title">묶음 변경 확인</h2></div>
+    <p id="group-impact"></p>
+    <form method="dialog" class="form-actions">
+      <button class="button button-outline" value="cancel" autofocus>취소</button>
+      <button class="button button-primary" id="group-confirm" value="apply">확인</button>
+    </form>
+  </dialog>
   <dialog class="sync-dialog" id="undo-dialog" aria-labelledby="undo-title" aria-describedby="undo-impact">
-    <div class="sync-heading"><h2 id="undo-title">좌석 번호 변경 확인</h2></div>
+    <div class="sync-heading"><h2 id="undo-title">되돌릴 변경 확인</h2></div>
     <p id="undo-impact"></p>
-    <p id="undo-codes" tabindex="0" aria-label="영향받는 좌석 번호"></p>
+    <ul id="undo-codes" tabindex="0" aria-label="되돌리기 영향"></ul>
     <form method="dialog" class="form-actions">
       <button class="button button-outline" value="cancel" autofocus>취소</button>
       <button class="button button-danger" value="undo">확인 후 되돌리기</button>

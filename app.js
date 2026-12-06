@@ -36,6 +36,8 @@ const state = {
 const smallScreen = window.matchMedia("(max-width: 760px)");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let pendingSeatSearch = null;
+let pendingFindAddress = null;
+let deferredFindAddress = false;
 
 const mapView = new MapView(ui.stage, byId("marker-layer"), {
   plan: floors.get(initialFloor).plan,
@@ -309,9 +311,118 @@ function findMatches(query) {
   return exact ? [exact] : state.seats.filter(seat => codeKey(seat.code).includes(query));
 }
 
+function findAddressUrl(floor, seat = "") {
+  const url = new URL(window.location.href);
+  if (floor === initialFloor && !seat) url.searchParams.delete("floor");
+  else url.searchParams.set("floor", floor);
+  if (seat) url.searchParams.set("seat", seat);
+  else url.searchParams.delete("seat");
+  return url;
+}
+
+function rememberFindAddress(seat = "", { replace = false, results = null } = {}) {
+  if (state.mode !== "find") return;
+  const url = findAddressUrl(state.floor, seat);
+  const current = history.state ?? {};
+  if (url.href === location.href && !results && !current.findResults) return;
+  const next = { ...current };
+  if (results) next.findResults = results;
+  else delete next.findResults;
+  const method = replace || url.href === location.href ? "replaceState" : "pushState";
+  history[method](next, "", url);
+}
+
+function chooseFindSeat(seat, options) {
+  pendingFindAddress = null;
+  state.query = codeKey(seat.code);
+  locateSeat(seat, options);
+  rememberFindAddress(seat.code);
+}
+
 function selectSearchResult(seat) {
-  locateSeat(seat);
-  if (smallScreen.matches) ui.canvas.focus({ preventScroll: true });
+  const scroll = inspector.sheet.querySelector(".sheet-scroll");
+  const list = ui.result.querySelector(".seat-list");
+  if (list && history.state?.findResults?.query === state.query) {
+    rememberFindAddress("", { replace: true, results: { query: state.query, scroll: scroll.scrollTop, listScroll: list.scrollTop, code: seat.code } });
+  }
+  sheetExpanded = false;
+  chooseFindSeat(seat);
+  scroll.scrollTop = 0;
+  ui.canvas.focus({ preventScroll: true });
+}
+
+function finishFindAddress() {
+  const target = pendingFindAddress;
+  if (!target || state.mode !== "find" || state.floor !== target.floor ||
+      (seatSync.status !== "ready" && !seatSync.records.has(target.floor))) return;
+  pendingFindAddress = null;
+  if (target.seat) {
+    const seat = state.seats.find(s => codeKey(s.code) === codeKey(target.seat));
+    if (seat) {
+      state.query = codeKey(seat.code);
+      locateSeat(seat);
+      if (editorUI.dialog.open && pendingSeatEdit?.floor === target.floor) pendingSeatEdit.id = seat.id;
+      rememberFindAddress(seat.code, { replace: true });
+    } else {
+      showMessage(ui.searchMessage, `${target.floor}층에서 해당 좌석을 찾을 수 없어 층 전체를 표시합니다.`);
+      rememberFindAddress("", { replace: true });
+    }
+  } else if (target.results) {
+    ui.search.value = target.results.query;
+    presentQuery(target.results.query);
+    const scroll = inspector.sheet.querySelector(".sheet-scroll");
+    requestAnimationFrame(() => {
+      if (state.mode !== "find" || state.query !== target.results.query || state.floor !== target.floor) return;
+      scroll.scrollTop = target.results.scroll || 0;
+      const list = ui.result.querySelector(".seat-list");
+      if (list) list.scrollTop = target.results.listScroll || 0;
+      if (target.results.code && !smallScreen.matches) {
+        [...ui.result.querySelectorAll(".seat-row")].find(row => row.querySelector("strong")?.textContent === target.results.code)?.focus({ preventScroll: true });
+      }
+    });
+  }
+}
+
+function restoreFindAddress(event) {
+  const url = new URL(location.href);
+  if (url.searchParams.get("editor-upgrade") === "2") return;
+  if (state.mode !== "find") {
+    deferredFindAddress = true;
+    return;
+  }
+  if (event?.type === "popstate" && editorUI.dialog.open) {
+    cancelPendingEditorEntry();
+    editorUI.dialog.close();
+  }
+  deferredFindAddress = false;
+  const seat = url.searchParams.get("seat") ?? "";
+  const number = url.searchParams.get("floor") ?? seatPrefix.exec(codeKey(seat))?.[1] ?? initialFloor;
+  const valid = floors.has(number);
+  const floor = valid ? number : initialFloor;
+  const results = history.state?.findResults;
+  chooseFloor(floor, { restoring: true });
+  if (!valid || (url.searchParams.has("seat") && (!seat.trim() || seat.length > 48))) {
+    showMessage(ui.searchMessage, `좌석 안내 주소를 확인해 주세요. ${floor}층 전체를 표시합니다.`);
+    rememberFindAddress("", { replace: true });
+  } else if (seat || (typeof results?.query === "string" && results.query.length <= 48)) {
+    pendingFindAddress = { floor, seat, results };
+    finishFindAddress();
+  }
+  renderFind();
+}
+
+function renderFindConnection() {
+  const notice = byId("find-connection");
+  if (!notice) return;
+  const offline = state.mode === "find" && (!navigator.onLine || seatSync.waitingForServer ||
+    ["offline", "unavailable"].includes(seatSync.status));
+  let message = "";
+  if (offline) {
+    const time = seatSync.lastReceivedAt;
+    message = time ? `연결이 끊겼습니다. 마지막 수신 ${time.toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 기준입니다.` :
+      "연결이 끊겨 최신 좌석 정보를 확인할 수 없습니다.";
+  }
+  if (notice.textContent !== message) showMessage(notice, message);
 }
 
 function requestedFloor(query) {
@@ -370,13 +481,14 @@ function setActiveFloor(number) {
   return true;
 }
 
-function chooseFloor(number) {
+function chooseFloor(number, { restoring = false } = {}) {
   if (!floors.has(number) || ui.floorToggle.disabled || ui.floorPicker.hidden) return;
   setFloorMenu(false);
   if (!setActiveFloor(number) && state.layoutEdit) resetLayoutEditor();
   state.selectedId = null;
   state.query = "";
   pendingSeatSearch = null;
+  pendingFindAddress = null;
   sheetExpanded = false;
   ui.search.value = "";
   ui.search.removeAttribute("aria-invalid");
@@ -388,10 +500,14 @@ function chooseFloor(number) {
   renderRegistered();
   renderPins();
   mapView.fit();
-  ui.floorToggle.focus({ preventScroll: true });
+  if (!restoring) {
+    rememberFindAddress();
+    ui.floorToggle.focus({ preventScroll: true });
+  }
 }
 
 function renderFind() {
+  renderFindConnection();
   ui.clearSearch.hidden = !ui.search.value;
   if (state.mode !== "find") {
     ui.findPanel.hidden = true;
@@ -598,7 +714,7 @@ function renderPins() {
     }
     const seat = state.seats.find(item => item.id === id);
     if (!seat) return;
-    if (state.mode === "find") locateSeat(seat, { showWholeFloor: false });
+    if (state.mode === "find") chooseFindSeat(seat, { showWholeFloor: false });
     else if (state.layoutEdit) pickRegisteredLayoutSeat(seat);
     else if (state.spotEdit?.mode === "remove" && !state.busy) {
       const activePoints = allSeatSpots();
@@ -650,6 +766,10 @@ function changeMode(mode, selectedSeat = null) {
   renderPins();
   renderSeatSync();
   mapView.fit();
+  if (!registering) {
+    if (deferredFindAddress) restoreFindAddress();
+    else rememberFindAddress(previousSeat?.code, { replace: true });
+  }
   (registering || smallScreen.matches ? ui.canvas : ui.search).focus({ preventScroll: true });
 }
 
@@ -695,7 +815,7 @@ function pickSeatLocation(point, pointerType) {
       const points = desk?.spotId && allSeatSpots();
       if (points) seat = state.seats.find(entry => claimedSpotId(entry, points) === desk.spotId);
     }
-    if (seat) locateSeat(seat, { showWholeFloor: false });
+    if (seat) chooseFindSeat(seat, { showWholeFloor: false });
     return;
   }
   if (!seatSync.canEdit || state.busy || state.confirming) return;
@@ -731,6 +851,12 @@ function pickSeatLocation(point, pointerType) {
 
 function editSeat(seat) {
   if (state.busy || state.confirming || state.spotEdit || state.layoutEdit || state.batch || state.photoEdit) return;
+  if (state.draft && !canLeaveSeatDraft()) {
+    if (state.draft.id !== seat.id) {
+      showMessage(ui.registerMessage, "입력 중인 좌석을 저장하거나 취소한 뒤 다른 좌석을 선택하세요.");
+    }
+    return;
+  }
   const area = legacyArea(seat.areaId);
   if (area) focusArea(area);
   else mapView.focus(seat);
@@ -816,7 +942,7 @@ function previewSpot(point, pointerType) {
   const zone = mapView.plan.floorZone(position);
   let message = "";
   if (!zone) message = "도면 밖입니다.";
-  else if (spotAlreadyMarked(position, state.seats, allSeatSpots())) message = "이미 좌석 점이 표시된 위치입니다.";
+  else message = newSpotPlacementError(position, state);
 
   state.spotEdit.point = message ? null : { ...position, zone };
   showMessage(ui.spotMessage, message, message ? "error" : "");
@@ -879,7 +1005,8 @@ ui.saveSpot.addEventListener("click", async () => {
         }
         applySpotRemoval(layout, removal);
       } else {
-        if (spotAlreadyMarked(point, layout.seats, allSeatSpots(layout))) return { error: "이미 좌석 점이 표시된 위치입니다." };
+        const problem = newSpotPlacementError(point, layout);
+        if (problem) return { error: problem };
         layout.customSpots.push({ id: `manual-${crypto.randomUUID()}`, ...point });
       }
     });
@@ -950,6 +1077,7 @@ function updateSearchInput() {
   // A mobile keyboard can keep the last digits in composition until Search is pressed.
   // Preview the current value without replacing the text or moving the caret.
   ui.search.removeAttribute("aria-invalid");
+  pendingFindAddress = null;
   showMessage(ui.searchMessage, "");
   const query = codeKey(ui.search.value);
   if (requestedFloor(query)) {
@@ -1003,18 +1131,23 @@ ui.searchForm.addEventListener("submit", event => {
       selectSearchResult(matches[0]);
       return;
     }
-    if (matches.length > 1 && smallScreen.matches) ui.search.focus({ preventScroll: true });
+    if (matches.length > 1) {
+      rememberFindAddress("", { results: { query, scroll: 0 } });
+      if (smallScreen.matches) ui.search.focus({ preventScroll: true });
+    }
   }
   presentQuery(query);
 });
 
 ui.clearSearch.addEventListener("click", () => {
   pendingSeatSearch = null;
+  pendingFindAddress = null;
   sheetExpanded = false;
   ui.search.value = "";
   ui.search.removeAttribute("aria-invalid");
   showMessage(ui.searchMessage, "");
   presentQuery("");
+  rememberFindAddress();
   mapView.fit();
   ui.search.focus();
 });
@@ -1158,7 +1291,10 @@ ui.zoomOut.addEventListener("click", () => mapView.zoomByStep(1 / 1.4));
 ui.reset.addEventListener("click", () => mapView.fit());
 
 function renderUpdatedSeatData() {
+  const oldSeat = state.mode === "find" && state.seats.find(entry => entry.id === state.selectedId);
+  const wasInAddress = oldSeat && new URL(location.href).searchParams.get("seat") === oldSeat.code;
   refreshSeatData();
+  finishFindAddress();
   if (state.spotEdit?.mode === "remove" && state.spotEdit.point &&
       JSON.stringify(state.spotEdit.removal) !== JSON.stringify(resolveSpotRemoval(state.spotEdit.point))) {
     Object.assign(state.spotEdit, { point: null, removal: null });
@@ -1182,6 +1318,7 @@ function renderUpdatedSeatData() {
       ui.search.value = seat.code;
       state.query = codeKey(seat.code);
     }
+    if (wasInAddress && oldSeat.code !== seat?.code) rememberFindAddress(seat?.code, { replace: true });
   }
   const pending = pendingSeatSearch;
   if (pending && (seatSync.records.has(state.floor) || seatSync.status === "ready")) {
@@ -1192,6 +1329,7 @@ function renderUpdatedSeatData() {
       state.query = pending.query;
       const cameraUnchanged = pending.zoom === mapView.zoom && pending.x === mapView.center.x && pending.y === mapView.center.y;
       locateSeat(exact, { fillInput: false, showWholeFloor: cameraUnchanged && (pending.submitted || !hasLongerSeatCode(pending.query)) });
+      if (pending.submitted) rememberFindAddress(exact.code);
       if (pending.submitted && smallScreen.matches && ui.searchForm.contains(document.activeElement)) {
         ui.canvas.focus({ preventScroll: true });
       }
@@ -1209,6 +1347,13 @@ bindSeatInspector();
 bindLayoutEditor();
 bindBatchEntry();
 bindPhotoReview();
+window.addEventListener("popstate", restoreFindAddress);
+window.addEventListener("online", renderFindConnection);
+window.addEventListener("offline", () => {
+  seatSync.waitingForServer = true;
+  renderFindConnection();
+});
+restoreFindAddress();
 renderFind();
 renderRegister();
 renderRegistered();
