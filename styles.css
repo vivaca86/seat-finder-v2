@@ -199,6 +199,8 @@ input[aria-invalid="true"] { border-color: #ad5146; }
 .layout-flip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .layout-feedback { margin-top: 6px; font-size: .8125rem; color: #294ab8; }
 .layout-feedback.is-error { color: #943d30; }
+#layout-rear-tools label { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; cursor: pointer; }
+#layout-rear-repeat { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
 .map-stage {
   position: relative;
   isolation: isolate;
@@ -374,6 +376,7 @@ body[data-mode="register"] .search-wrap { display: none; }
 .search-field:has(#clear-search:not([hidden])) kbd { display: none; }
 .find-panel { margin-top: 10px; }
 .sheet-heading { margin-top: 23px; padding-top: 20px; border-top: 1px solid var(--line); }
+.is-placing-part .sheet-scroll:has(#layout-rear-tools:not([hidden])) .sheet-heading { display: none; }
 body[data-mode="find"]:not(.has-inspected-seat) .sheet-heading { border: 0; margin-top: 11px; padding: 0; }
 body[data-mode="find"]:not(.has-inspected-seat) .sheet-heading :is(.seat-context, #app-seat-title, #app-overview, .seat-location svg) { display: none; }
 body[data-mode="find"]:not(.has-inspected-seat) .seat-identity,

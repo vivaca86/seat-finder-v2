@@ -4,8 +4,17 @@ const layoutUI = Object.fromEntries([
   "rotate-left", "rotate-right", "rotate-handle", "shape", "shape-field", "label", "label-field",
   "save-size", "cancel-size", "message", "individual", "group", "ungroup", "dimensions",
   "place-rotation", "property-rotation", "turn-left", "turn-right", "place-flip", "flip", "feedback",
-  "edge-tools", "snap-edge", "snap-next"
+  "edge-tools", "snap-edge", "snap-next", "rear-tools", "rear-next", "rear-repeat"
 ].map(key => [key, document.getElementById(`layout-${key}`)]));
+
+const rearWorktopLabels = {
+  "worktop-end": "책상 뒤 상판 · 직선형",
+  "rounded-worktop-return": "책상 뒤 상판 · 코너형"
+};
+
+function addingRearWorktop(edit) {
+  return edit?.action === "add" && Boolean(edit.rearShape);
+}
 
 function activeFloorParts(layout = state) {
   return layout.objects ?? floors.get(state.floor).plan.objects;
@@ -50,7 +59,7 @@ function selectionName(items) {
   if (!items.length) return "";
   const [{ seats, object }] = items;
   const label = seats?.seats.map(seat => seat.code).join(", ") || object.label;
-  const kind = floorKinds[object.kind].label;
+  const kind = (object.kind === "cabinet" && rearWorktopLabels[object.shape]) || floorKinds[object.kind].label;
   return label ? `${kind} · ${label}` : kind;
 }
 
@@ -96,12 +105,57 @@ function layoutPlacementItems(edit, point, selection, layout) {
 }
 
 function layoutPlacement(edit, point, selection, layout) {
+  if (addingRearWorktop(edit)) {
+    const scene = rearLayoutScene(layout);
+    const target = scene.parts.find(p => p.id === edit.rearTarget?.id);
+    const placement = target && rearLayoutCandidate(target, edit.rearTarget.wing, edit.rearShape, scene);
+    return placement?.object ? { ...placement, items: [{ object: placement.object }] } :
+      { items: [], error: placement?.error || "상판을 붙일 책상의 뒷변을 선택하세요." };
+  }
   const items = layoutPlacementItems(edit, point, selection, layout);
   const scene = deskPlacementScene(layout, items);
   const validate = candidate => layoutPlacementError(candidate, layout, scene);
   if (edit.edgeFit) return fitChosenEdge(items, edit, scene, validate, edit.flipped);
   const placement = snapWorkstation(items, edit, scene, validate);
   return { ...placement, error: placement.seam ? "" : validate(placement.items) };
+}
+
+function rearLayoutScene(layout) {
+  const points = allSeatSpots(layout).concat(layout.seats.filter(seat => !seat.areaId));
+  return { parts: activeFloorParts(layout), spots: points.map(mapView.plan.toBoard) };
+}
+
+function rearLayoutCandidate(target, wing, shape, scene) {
+  const placement = rearWorktopPlacement(target, wing, shape, scene);
+  if (placement.error) return placement;
+  const { object } = placement;
+  if (deskGeometry(object).outline.some(p => !mapView.plan.floorZone(mapView.plan.fromBoard(p)))) {
+    return { error: "상판 전체가 도면 안에 들어오는 뒷변을 선택하세요." };
+  }
+  return placement;
+}
+
+function* checkRearWorktopEdges(edit, scene = rearLayoutScene(state), near) {
+  const center = near ?? mapView.plan.toBoard(mapView.center);
+  const distance = p => Math.hypot(p.x - center.x, p.y - center.y);
+  const desks = scene.parts.filter(p => p.shape === "joined-workstation" &&
+    (!near || distance(p) <= 2 * Math.hypot(p.width, p.height))).sort((a, b) => distance(a) - distance(b));
+  for (const target of desks) {
+    for (const wing of [0, 1]) {
+      const placement = rearLayoutCandidate(target, wing, edit.rearShape, scene);
+      yield placement.seam ? { targetId: target.id, wing, seam: placement.seam, footprint: deskGeometry(placement.object) } : null;
+    }
+  }
+}
+
+function rearFootprintAt(point, edges) {
+  let closest = null, distance = Infinity;
+  for (const edge of edges) {
+    if (!edge || !insideDesk(point, edge.footprint)) continue;
+    const gap = distanceToDeskJoint(point, edge.seam);
+    if (gap < distance) { closest = edge; distance = gap; }
+  }
+  return closest;
 }
 
 function displayLayoutDimension(value) {
@@ -184,21 +238,22 @@ function invalidEdgeDimensions(edit) {
 }
 
 function availableWorkstationEdges(edit) {
-  if (!edit?.edgeFit || invalidEdgeDimensions(edit)) {
+  const rear = addingRearWorktop(edit);
+  if ((!edit?.edgeFit && !rear) || invalidEdgeDimensions(edit)) {
     workstationEdgeGuides = null;
     return edit?.edgeFit ? [] : null;
   }
   const changes = edit.properties ? layoutPropertyChanges(edit.properties) : null;
-  const key = [edit, edit.selected, edit.action, edit.newSpotId, edit.point, edit.flipped, edit.heading,
+  const key = [edit, edit.selected, edit.action, edit.rearShape, edit.newSpotId, rear ? null : edit.point, edit.flipped, edit.heading,
     edit.properties?.flipped, JSON.stringify(changes), mapView.plan, activeFloorParts(), state.customSpots,
     state.removedSpotIds, state.seats];
   if (workstationEdgeGuides && key.every((item, i) => workstationEdgeGuides.key[i] === item)) return workstationEdgeGuides.edges;
   const job = { key, edges: [], pending: true };
   workstationEdgeGuides = job;
-  const checks = checkWorkstationEdges(edit, changes);
+  const checks = rear ? checkRearWorktopEdges(edit) : checkWorkstationEdges(edit, changes);
   let painted = 0, lastPaint = -Infinity;
   function checkFrame() {
-    if (workstationEdgeGuides !== job || state.layoutEdit !== edit || !edit.edgeFit) return;
+    if (workstationEdgeGuides !== job || state.layoutEdit !== edit) return;
     const until = performance.now() + 5;
     do {
       const { value, done } = checks.next();
@@ -271,10 +326,13 @@ function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
   const { parts, selection, rotationPart, seam } = layoutPainting(placement);
   const edit = state.layoutEdit;
   const availableEdges = availableWorkstationEdges(edit);
-  mapView.setFloorParts(parts, selection, [], rotationPart, seam, availableEdges);
+  const joinedEdges = placement?.seams ?? (seam ? [seam] : []);
+  mapView.setFloorParts(parts, selection, [], rotationPart, joinedEdges, availableEdges);
   if (!edit || edit.dragging) return;
   const placing = edit.action === "move" || edit.action === "add";
+  const rear = addingRearWorktop(edit);
   const edgeFit = edit.edgeFit;
+  layoutUI["rear-next"].disabled = state.busy || !availableEdges?.length;
   layoutUI["step-label"].hidden = Boolean(edgeFit);
   layoutUI["snap-edge"].setAttribute("aria-pressed", String(Boolean(edgeFit)));
   layoutUI["snap-next"].hidden = !edgeFit || !(placement?.choices > 1);
@@ -297,7 +355,11 @@ function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
     placement?.choices > 1 ? `모서리 맞춤 · 방향 ${edgeFit.choice % placement.choices + 1}/${placement.choices}` : "");
   const addHint = desk && edit.action === "add" && edit.point;
   const rotationHint = edit.properties?.exactRotation ? `${Number(edit.properties.rotation.toFixed(1))}° 회전 미리보기 · 적용을 누르면 저장됩니다.` : "";
-  const message = edgeMessage || placement?.error || rotationHint || (seam ? snappedMessage : addHint ? "↻를 끌어 돌리거나 모서리 맞춤으로 붙일 곳을 고르세요." :
+  const rearMessage = rear && (placement?.error || (seam ? (edit.rearShape === "worktop-end" ?
+    "선택한 뒷변 길이에 맞췄습니다." : "책상의 양쪽 뒷변을 따라 상판을 연결합니다.") :
+    availableEdges?.length ? "책상 뒤 빈칸이나 파란 뒷변을 누르세요." :
+    workstationEdgeGuides?.pending ? "상판을 붙일 수 있는 뒷변을 찾고 있습니다." : "이 모양의 상판을 붙일 빈 뒷변이 없습니다."));
+  const message = rearMessage || edgeMessage || placement?.error || rotationHint || (seam ? snappedMessage : addHint ? "↻를 끌어 돌리거나 모서리 맞춤으로 붙일 곳을 고르세요." :
     desk ? "기존 책상 가장자리 가까이 놓으면 자동으로 붙습니다." :
     dragHint ? "책상을 잡아 끌면 의자도 함께 이동합니다." : "");
   layoutUI.feedback.textContent = message;
@@ -358,6 +420,9 @@ function renderLayoutEditor() {
   layoutUI.properties.hidden = !properties;
   layoutUI.step.hidden = !action;
   const singleDesk = selection.length === 1 && selection[0].object.shape === "joined-workstation";
+  const rear = addingRearWorktop(edit);
+  layoutUI["rear-tools"].hidden = !rear;
+  layoutUI["rear-repeat"].disabled = state.busy;
   inspector.rotate.hidden = Boolean(action || properties && !quickEdit) || !(group || selection.length === 1 && selection[0].object.kind === "desk");
   inspector.rotate.disabled = state.busy || !seatSync.canEdit;
   inspector.edge.hidden = Boolean(action || properties && !quickEdit) || !singleDesk;
@@ -366,13 +431,13 @@ function renderLayoutEditor() {
   layoutUI["edge-tools"].hidden = !(action === "add" && edit.adding === "desk" ||
     singleDesk && (action === "move" || properties && !group && layoutUI.shape.value === "joined-workstation"));
   if (layoutUI["edge-tools"].hidden) edit.edgeFit = null;
-  document.body.classList.toggle("is-picking-edge", Boolean(edit.edgeFit));
+  document.body.classList.toggle("is-picking-edge", Boolean(edit.edgeFit || rear));
   const deleting = action === "remove";
   const moving = action === "move";
   layoutUI["step-label"].textContent = deleting ? (selection.length > 1 ? `요소 ${selection.length}개 삭제` : `${selectionName(selection)} 삭제`) :
     moving ? (selection.length > 1 ? "선택 영역의 새 위치" : "이동 위치 선택") :
-    action ? `${floorKinds[edit.adding].label} 놓을 위치 선택` : "";
-  layoutUI.apply.textContent = deleting ? "삭제 확인" : moving ? "이 위치로 이동" : "이 위치에 추가";
+    rear ? rearWorktopLabels[edit.rearShape] : action ? `${floorKinds[edit.adding].label} 놓을 위치 선택` : "";
+  layoutUI.apply.textContent = deleting ? "삭제 확인" : moving ? "이 위치로 이동" : rear ? "상판 추가" : "이 위치에 추가";
   layoutUI.apply.classList.toggle("button-primary", !deleting);
   layoutUI.apply.classList.toggle("button-danger", deleting);
   layoutUI.apply.disabled = state.busy || (deleting ? !selection.length : !layoutPlacementPoint(edit));
@@ -432,8 +497,56 @@ function layoutPlacementError(items, layout, scene = deskPlacementScene(layout, 
     "이미 좌석 점이 표시된 위치입니다." : "";
 }
 
+function previewRearSelection(edit, point, target, wing) {
+  edit.point = point;
+  edit.rearTarget = wing === undefined ? null : { id: target.id, wing };
+  presentLayoutChange();
+  if (layoutUI.apply.disabled) return;
+  const seam = deskGeometry(target).joints[wing];
+  const midpoint = mapView.plan.fromBoard(midpointOf(...seam));
+  const screen = mapView.toScreen(midpoint);
+  if (!edit.rearReviewed && mapView.isFloorOverview && mapView.boardScale < 1.5) {
+    mapView.focusSeatDetail(midpoint);
+  } else if (screen.x < 0 || screen.x > mapView.width || screen.y < 0 || screen.y > mapView.height) {
+    mapView.moveTo(midpoint, mapView.zoom);
+  }
+  edit.rearReviewed = true;
+}
+
 function pickLayoutLocation(point, pointerType) {
   const edit = state.layoutEdit;
+  if (addingRearWorktop(edit)) {
+    const board = mapView.plan.toBoard(point);
+    const scene = rearLayoutScene(state);
+    const padding = Math.min(7, (pointerType === "touch" ? 16 : 8) / mapView.boardScale);
+    let target = nearestWorkstationEdge(scene.parts, board, padding);
+    const guide = mapView.guideAt(board, padding, target);
+    if (guide) target = scene.parts.find(part => part.id === guide.targetId);
+    let wing;
+    if (!target) {
+      const edges = availableWorkstationEdges(edit);
+      const footprint = rearFootprintAt(board, edges) ?? (workstationEdgeGuides?.pending &&
+        rearFootprintAt(board, checkRearWorktopEdges(edit, scene, board)));
+      if (footprint) {
+        target = scene.parts.find(part => part.id === footprint.targetId);
+        wing = footprint.wing;
+      }
+    }
+    if (target && wing === undefined) {
+      const geometry = deskGeometry(target);
+      const gaps = geometry.joints.slice(0, 2).map(seam => distanceToDeskJoint(guide?.point ?? board, seam));
+      if (Math.min(...gaps) <= padding || insideDesk(board, geometry)) {
+        wing = gaps[0] <= gaps[1] ? 0 : 1;
+        // A tap on the middle of a desk can use its other wing when the closer one is occupied.
+        if (!guide && Math.min(...gaps) > padding && edit.rearShape === "worktop-end" &&
+            rearLayoutCandidate(target, wing, edit.rearShape, scene).error &&
+            !rearLayoutCandidate(target, 1 - wing, edit.rearShape, scene).error) wing = 1 - wing;
+      }
+    }
+    previewRearSelection(edit, point, target, wing);
+    if (!layoutUI.apply.disabled && pointerType === "keyboard") layoutUI.apply.focus({ preventScroll: true });
+    return;
+  }
   if (edit.edgeFit) {
     const board = mapView.plan.toBoard(point);
     const selectedIds = new Set(edit.selected.map(ref => ref.id));
@@ -550,9 +663,12 @@ function startLayoutAction(action) {
   if (state.busy || !edit || edit.properties || edit.action) return;
   const selected = selectedLayoutItems();
   if (action !== "add" && !selected.length) return;
+  const rearShape = action === "add" && Object.hasOwn(rearWorktopLabels, layoutUI.kind.value) ? layoutUI.kind.value : null;
+  const adding = rearShape ? "cabinet" : layoutUI.kind.value;
   Object.assign(edit, { action, point: null, hoverPoint: null, heading: undefined, flipped: undefined, edgeFit: null, grabOrigin: null, grabbedId: null,
     snapDistance: layoutSnapDistance(), baseRevision: seatSync.records.get(state.floor)?.revision ?? 0,
-    adding: layoutUI.kind.value, newSpotId: action === "add" ? `manual-${crypto.randomUUID()}` : null, properties: false });
+    adding, rearShape, rearTarget: null, rearReviewed: false,
+    newSpotId: action === "add" && (adding === "desk" || adding === "seat") ? `manual-${crypto.randomUUID()}` : null, properties: false });
   if (action === "add") edit.selected = [];
   edit.review = action === "remove" ? layoutRemovalImpact(state, withWorkstationSeats(state, selected)) : null;
   const seats = edit.review?.seats ?? [];
@@ -592,7 +708,7 @@ function openLayoutProperties(quick = false) {
   }
   const shapeOptions = {
     desk: [["", "기본형"], ["curved-workstation", "곡면 상판"], ["joined-workstation", "연결형 곡면 책상"]],
-    cabinet: [["", "기본형"], ["worktop-end", "끝 수납장"], ["rounded-worktop-return", "곡면 수납 상판"]],
+    cabinet: [["", "기본형"], ...Object.entries(rearWorktopLabels)],
     room: [["", "사각형"], ["oval", "타원"], ["south", "아래쪽 곡선"]],
     opening: [["", "사각형"], ["oval", "타원"], ["east", "오른쪽 곡선"], ["south", "아래쪽 곡선"]],
     table: [["", "사각형"], ["oval", "타원"], ["east", "오른쪽 곡선"], ["south", "아래쪽 곡선"], ["planter", "원형 플랜터"]],
@@ -730,6 +846,10 @@ function updateLayoutObjects(layout, edit, action, properties) {
     const { items, error, mateId } = layoutPlacement(edit, layoutPlacementPoint(edit), selected, layout);
     if (error) return { error };
     const result = storeLayoutPlacement(layout, items);
+    if (addingRearWorktop(edit)) {
+      joinWorkstationGroup(layout, result.selected[0].id, mateId);
+      return result;
+    }
     const desks = items.filter(item => item.object.kind !== "seat");
     if ((action === "add" || selected.length === 1) && desks.length === 1 && desks[0].object.shape === "joined-workstation") {
       joinWorkstationGroup(layout, result.selected.find(ref => ref.kind === "desk").id, mateId);
@@ -831,9 +951,14 @@ async function saveLayoutChange(action, properties) {
         Object.assign(edit, { selected, action: null, point: null, hoverPoint: null, properties: false });
       }
     } else {
-      Object.assign(edit, { selected: result.selected, action: null, point: null, hoverPoint: null, properties: false });
+      const rear = addingRearWorktop(pending);
+      const repeat = rear && layoutUI["rear-repeat"].checked;
+      Object.assign(edit, { selected: repeat ? [] : result.selected, action: repeat ? "add" : null,
+        point: null, hoverPoint: null, rearTarget: null, properties: false });
+      if (repeat) edit.baseRevision = result.record.revision;
       message = {
-        add: "요소를 추가했습니다.", move: "위치를 저장했습니다.", remove: "요소를 삭제했습니다.",
+        add: rear ? `${rearWorktopLabels[pending.rearShape]} 추가 완료` : "요소를 추가했습니다.",
+        move: "위치를 저장했습니다.", remove: "요소를 삭제했습니다.",
         resize: "변경 내용을 저장했습니다.", group: "책상과 좌석을 묶었습니다.", ungroup: "책상 묶음을 해제했습니다.",
         "rotate-group": "묶음의 방향을 저장했습니다."
       }[action];
@@ -850,7 +975,10 @@ async function saveLayoutChange(action, properties) {
 }
 
 function bindLayoutEditor() {
-  layoutUI.kind.replaceChildren(...Object.entries(floorKinds).map(([kind, { label }]) => new Option(kind === "desk" ? "곡면 책상" : label, kind)));
+  const options = Object.entries(floorKinds).flatMap(([kind, { label }]) => kind === "desk" ?
+    [new Option("곡면 책상", kind), ...Object.entries(rearWorktopLabels).map(([shape, name]) => new Option(name, shape))] :
+    [new Option(label, kind)]);
+  layoutUI.kind.replaceChildren(...options);
   layoutUI.kind.value = "desk";
   layoutUI.toggle.addEventListener("click", () => {
     if (state.busy || state.mode !== "register" || state.draft || state.spotEdit || state.batch || state.photoEdit) return;
@@ -866,6 +994,17 @@ function bindLayoutEditor() {
     if (opening) ui.canvas.focus({ preventScroll: true });
   });
   layoutUI.add.addEventListener("click", () => startLayoutAction("add"));
+  layoutUI["rear-next"].addEventListener("click", () => {
+    const edit = state.layoutEdit;
+    if (state.busy || !addingRearWorktop(edit)) return;
+    const edges = availableWorkstationEdges(edit).filter(edge => !edge.wing || edit.rearShape === "worktop-end");
+    if (!edges.length) return;
+    const previous = edges.findIndex(edge => edge.targetId === edit.rearTarget?.id &&
+      (edit.rearShape !== "worktop-end" || edge.wing === edit.rearTarget.wing));
+    const next = edges[(previous + 1) % edges.length];
+    const target = activeFloorParts().find(part => part.id === next.targetId);
+    if (target) previewRearSelection(edit, mapView.plan.fromBoard(midpointOf(...next.seam)), target, next.wing);
+  });
   layoutUI["snap-edge"].addEventListener("click", () => {
     const edit = state.layoutEdit;
     if (!edit || state.busy || layoutUI["edge-tools"].hidden) return;

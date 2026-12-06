@@ -77,21 +77,23 @@ function removeDeskGroups(layout, selection) {
   return { selected: [] };
 }
 
-function joinWorkstationGroup(layout, deskId, mateId) {
+function joinWorkstationGroup(layout, partId, mateId) {
   const parts = activeFloorParts(layout);
-  const desk = parts.find(part => part.id === deskId);
+  const part = parts.find(item => item.id === partId);
   const mate = mateId && parts.find(part => part.id === mateId);
   const group = mate && layout.groups.find(group => group.parts.includes(mate.id));
   for (const previous of layout.groups) {
     if (previous === group) continue;
-    previous.parts = previous.parts.filter(id => id !== desk.id);
-    previous.spots = previous.spots.filter(id => id !== desk.spotId);
+    previous.parts = previous.parts.filter(id => id !== part.id);
+    if (part.spotId) previous.spots = previous.spots.filter(id => id !== part.spotId);
   }
   if (!mate) return;
   const joined = group ?? { id: `manual-bank-${crypto.randomUUID()}`, parts: [], spots: [] };
-  joined.parts = [...new Set([...joined.parts, mate.id, desk.id])];
-  const active = new Set(allSeatSpots(layout).map(s => s.id));
-  joined.spots = [...new Set([...joined.spots, mate.spotId, desk.spotId].filter(id => active.has(id)))];
+  joined.parts = [...new Set([...joined.parts, mate.id, part.id])];
+  if (!group || part.kind === "desk") {
+    const active = new Set(allSeatSpots(layout).map(s => s.id));
+    joined.spots = [...new Set([...joined.spots, mate.spotId, part.spotId].filter(id => active.has(id)))];
+  }
   if (!group) layout.groups.push(joined);
 }
 

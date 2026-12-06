@@ -24,6 +24,14 @@ function deskGeometry(part) {
   const { a, b, c, d, e, f } = matrix;
   const project = ([x, y]) => ({ x: a * x + c * y + e, y: b * x + d * y + f });
   const outline = (profiled ? deskProfiles[part.shape] : deskProfiles["worktop-end"]).map(project);
+  const joints = part.shape === "joined-workstation" ? workstationJoints.map(pair => pair.map(project)) : [];
+  const chair = joints.length ? project([0, 1.055]) : null;
+  const geometry = { ...outlineGeometry(outline), matrix, joints, chair };
+  deskGeometryCache.set(part, geometry);
+  return geometry;
+}
+
+function outlineGeometry(outline) {
   const xs = outline.map(p => p.x), ys = outline.map(p => p.y);
   const bounds = { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
   const winding = Math.sign(outline.reduce((area, p, i) => {
@@ -37,11 +45,7 @@ function deskGeometry(part) {
       top: Math.min(p.y, q.y), bottom: Math.max(p.y, q.y),
       probe: { x: (p.x + q.x) / 2 - dy * inset, y: (p.y + q.y) / 2 + dx * inset } };
   });
-  const joints = part.shape === "joined-workstation" ? workstationJoints.map(pair => pair.map(project)) : [];
-  const chair = joints.length ? project([0, 1.055]) : null;
-  const geometry = { matrix, outline, bounds, winding, sides, joints, chair };
-  deskGeometryCache.set(part, geometry);
-  return geometry;
+  return { outline, bounds, winding, sides };
 }
 
 function insideDesk(point, geometry) {
@@ -129,10 +133,75 @@ function joinedNeighbor(source, target, sourceJoint, targetJoint) {
 function workstationFromMatrix(source, m) {
   const sx = Math.hypot(m.a, m.b), sy = (m.a * m.d - m.b * m.c) / sx;
   const shear = (m.a * m.c + m.b * m.d) / (sx * sx);
-  const bounds = profileBounds(deskProfiles["joined-workstation"], shear);
+  const bounds = profileBounds(deskProfiles[source.shape], shear);
   const center = m.transformPoint({ x: bounds.mx - shear * bounds.my, y: bounds.my });
   return { ...source, x: center.x, y: center.y, width: sx * bounds.width, height: sy * bounds.height,
     rotation: signedDegrees(angleDegrees(Math.atan2(m.b, m.a))), worktopShear: shear };
+}
+
+const curvedObstacleCache = new WeakMap();
+
+function rearWorktopObstacle(part) {
+  const cached = curvedObstacleCache.get(part);
+  if (cached) return cached;
+  const oval = part.kind === "pillar" || ["oval", "planter", "spiral"].includes(part.shape);
+  if (!oval && part.shape !== "east" && part.shape !== "south") return deskGeometry(part);
+  // Use the visible arc of the furniture/opening, in its rotated local frame.
+  // Its rectangular bounds can include an entire free corner beside a table.
+  let cx = 0, cy = 0, rx = .5, ry = .5, start = 0, end = 360;
+  const points = [];
+  if (!oval) {
+    points.push([-.5, -.5]);
+    if (part.shape === "east") {
+      cx = (part.curve ?? .5) - .5;
+      rx = .5 - cx;
+      start = -90; end = 90;
+    } else {
+      points.push([.5, -.5]);
+      cy = .15; ry = .35; end = 180;
+    }
+  }
+  const steps = Math.ceil((end - start) / 7.5);
+  for (let i = 0; i <= (oval ? steps - 1 : steps); i++) {
+    const a = (start + (end - start) * i / steps) * Math.PI / 180;
+    points.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]);
+  }
+  if (!oval && part.shape === "east") points.push([-.5, .5]);
+  const m = deskGeometry(part).matrix;
+  const geometry = outlineGeometry(points.map(([x, y]) => m.transformPoint({ x, y })));
+  curvedObstacleCache.set(part, geometry);
+  return geometry;
+}
+
+function rearWorktopPlacement(target, wing, shape, scene) {
+  if (target?.kind !== "desk" || target.shape !== "joined-workstation" || (wing !== 0 && wing !== 1) ||
+      (shape !== "worktop-end" && shape !== "rounded-worktop-return")) {
+    return { error: "곡면 책상의 뒷변을 선택하세요." };
+  }
+  const desk = deskGeometry(target), seam = desk.joints[wing];
+  let matrix = desk.matrix;
+  if (shape === "worktop-end") {
+    const [[ax, ay], [bx, by]] = workstationJoints[wing];
+    const dx = bx - ax, dy = by - ay;
+    // Each rear panel is one unit long. Extrude its outside normal in the
+    // desk's own frame so a skewed row keeps the same depth at both ends.
+    const nx = dy * worktopDepth, ny = -dx * worktopDepth;
+    matrix = matrix.multiply(new DOMMatrix([-dx, -dy, nx, ny, (ax + bx + nx) / 2, (ay + by + ny) / 2]));
+  }
+  const object = workstationFromMatrix({ kind: "cabinet", shape }, matrix);
+  if (!isLayoutPart({ ...object, id: "preview" })) return { error: "이 책상의 크기와 방향에 맞는 상판을 만들 수 없습니다." };
+  const outline = deskGeometry(object);
+  const blocked = scene.parts.some(part => part !== target && (!target.id || part.id !== target.id) &&
+    part.kind !== "room" && deskOutlinesOverlap(outline, rearWorktopObstacle(part)));
+  if (blocked) return { error: "이 뒤쪽에는 다른 가구나 시설이 있습니다. 빈 뒷변을 선택하세요." };
+  const chairRadius = 1.6, b = outline.bounds;
+  const blocksChair = scene.spots.some(p => p.x >= b.left - chairRadius && p.x <= b.right + chairRadius &&
+    p.y >= b.top - chairRadius && p.y <= b.bottom + chairRadius && (insideDesk(p, outline) ||
+      outline.sides.some(side => distanceToDeskJoint(p, [side.p, side.q]) < chairRadius)));
+  if (blocksChair) {
+    return { error: "이 뒤쪽에는 좌석이 있습니다. 빈 뒷변을 선택하세요." };
+  }
+  return { object, seam, seams: shape === "worktop-end" ? [seam] : desk.joints.slice(0, 2), mateId: target.id };
 }
 
 function alignMovedDesk(source, pair, destination) {

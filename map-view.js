@@ -164,12 +164,12 @@ class MapView {
     this.requestDraw();
   }
 
-  setFloorParts(parts, selection, preview, rotationPart, seam, availableEdges = null) {
+  setFloorParts(parts, selection, preview, rotationPart, joinedEdges = [], availableEdges = null) {
     this.parts = parts;
     this.partSelection = selection;
     this.partPreview = preview;
     this.rotationPart = rotationPart;
-    this.seam = seam;
+    this.joinedEdges = joinedEdges;
     this.availableEdges = availableEdges;
     if (!rotationPart) this.rotationHandle.hidden = true;
     this.requestDraw();
@@ -639,14 +639,14 @@ class MapView {
     ctx.lineCap = "round";
     ctx.beginPath();
     for (const { seam } of this.availableEdges) {
-      if (seam !== this.seam) line(seam);
+      if (!this.joinedEdges.includes(seam)) line(seam);
     }
     stroke(planInk.guide, 3);
-    if (this.seam) {
+    if (this.joinedEdges.length) {
       ctx.beginPath();
-      line(this.seam);
+      for (const seam of this.joinedEdges) line(seam);
       stroke(planInk.joined, 4);
-      for (const p of this.seam.map(project)) {
+      for (const p of this.joinedEdges.flat().map(project)) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, 2.75, 0, Math.PI * 2);
         ctx.fillStyle = "#ffffff";
@@ -746,11 +746,13 @@ class MapView {
     }
     const desks = this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview,
       { activeSpotId: this.activeSpotId, boardScale: this.boardScale, viewport: this.visibleBoard() });
-    if (this.seam && !this.availableEdges) {
-      const [a, b] = this.seam.map(point => this.plan.fromBoard(point));
+    if (this.joinedEdges?.length && !this.availableEdges) {
       ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
+      for (const seam of this.joinedEdges) {
+        const [a, b] = seam.map(point => this.plan.fromBoard(point));
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+      }
       ctx.strokeStyle = planInk.joined;
       ctx.lineWidth = 3 / scale;
       ctx.stroke();

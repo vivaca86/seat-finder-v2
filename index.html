@@ -7,18 +7,18 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=search-context-1">
+  <link rel="stylesheet" href="styles.css?v=rear-worktop-1">
   <script defer src="workstations.js?v=lobby-guide-1"></script>
-  <script defer src="desk-placement.js?v=seat-safe-1"></script>
+  <script defer src="desk-placement.js?v=rear-worktop-1"></script>
   <script defer src="floor-objects.js?v=lobby-guide-1"></script>
   <script defer src="floor-layouts.js?v=lobby-guide-1"></script>
   <script defer src="floor-plan.js?v=lobby-guide-1"></script>
   <script defer src="seat-spots.js?v=touch-edit-2"></script>
   <script defer src="assets/floor-chairs.js"></script>
   <script defer src="assets/floor-worktops.js"></script>
-  <script defer src="map-view.js?v=search-context-1"></script>
-  <script defer src="desk-groups.js?v=desk-mirror-1"></script>
-  <script defer src="layout-editor.js?v=lobby-guide-1"></script>
+  <script defer src="map-view.js?v=rear-worktop-1"></script>
+  <script defer src="desk-groups.js?v=rear-worktop-1"></script>
+  <script defer src="layout-editor.js?v=rear-worktop-1"></script>
   <script defer src="seat-sync.js?v=lobby-guide-1"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
   <script defer src="batch-entry.js"></script>
@@ -173,6 +173,10 @@
             </form>
             <div class="layout-row" id="layout-step" hidden>
               <span id="layout-step-label"></span>
+              <div class="layout-row" id="layout-rear-tools" hidden>
+                <button type="button" class="button button-outline map-action" id="layout-rear-next">다음 뒷변</button>
+                <label for="layout-rear-repeat"><input type="checkbox" id="layout-rear-repeat">계속 추가</label>
+              </div>
               <div class="layout-rotation-controls" id="layout-place-rotation" role="group" aria-label="놓을 책상 방향" hidden>
                 <button type="button" class="button button-outline map-action" id="layout-turn-left" aria-label="놓을 책상 왼쪽으로 30도 회전">↶</button>
                 <button type="button" class="button button-outline map-action" id="layout-turn-right" aria-label="놓을 책상 오른쪽으로 30도 회전">↷</button>
