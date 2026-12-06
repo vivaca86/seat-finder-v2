@@ -5,7 +5,7 @@ const layoutUI = Object.fromEntries([
   "save-size", "cancel-size", "message", "individual", "group", "detach", "ungroup", "dimensions",
   "place-rotation", "property-rotation", "turn-left", "turn-right", "place-flip", "flip", "feedback",
   "edge-tools", "snap-edge", "snap-next", "rear-tools", "rear-next", "rear-repeat", "rear-shape",
-  "quick-add", "quick-desk", "quick-rear"
+  "quick-add", "quick-desk", "quick-rear", "quick-group"
 ].map(key => [key, document.getElementById(`layout-${key}`)]));
 
 const worktopModes = {
@@ -149,13 +149,15 @@ function mobileLayoutHint(edit, items, placement) {
   }
   if (selected.length > 1) {
     const group = selectedDeskGroup(selected.map(ref => ({ ref })));
+    const showSelectionCount = !group && !action && !properties;
     let furniture = 0, chairs = 0, facilities = 0;
-    for (const { object } of items) {
-      if (object.kind === "seat" || object.kind === "chair") chairs++;
-      else if (groupFurniture.has(object.kind) || object.kind === "sofa") furniture++;
+    for (const { kind } of showSelectionCount ? selected : items.map(item => item.object)) {
+      if (kind === "seat" || kind === "chair") chairs++;
+      else if (groupFurniture.has(kind) || kind === "sofa") furniture++;
       else facilities++;
     }
     const counts = [furniture && `가구 ${furniture}개`, chairs && `의자 ${chairs}개`, facilities && `시설 ${facilities}개`].filter(Boolean);
+    if (showSelectionCount) return { subject: `${selected.length}개 선택`, detail: counts.join(" · "), kind: "group" };
     return { subject: group ? "책상 묶음" : "여러 요소", detail: `${counts.join(" · ")} ${operation}`, kind: "group" };
   }
   const [ref] = selected;
@@ -564,8 +566,10 @@ function renderLayoutEditor() {
   layoutUI["selection-label"].textContent = group ? `책상 묶음 · 좌석 ${group.spots.length}` : selectionName(selection);
   layoutUI["edit-size"].hidden = !group && (selection.length !== 1 || Boolean(selection[0]?.seats));
   layoutUI["edit-size"].textContent = group ? "묶음 회전" : "크기·회전";
-  layoutUI.group.hidden = properties || eligible.length < 2 || Boolean(selectedDeskGroup(eligible)) ||
+  layoutUI.group.hidden = Boolean(action) || properties || eligible.length < 2 || Boolean(selectedDeskGroup(eligible)) ||
     !eligible.some(({ object }) => canGroupFurniture(object));
+  layoutUI["quick-group"].hidden = layoutUI.group.hidden;
+  layoutUI["quick-group"].disabled = state.busy || !seatSync.canEdit;
   if (layoutUI.detach) layoutUI.detach.hidden = properties || !touchesGroup || selection.length !== 1 || selection[0].object.kind !== "desk";
   layoutUI.ungroup.hidden = properties || !touchesGroup;
   layoutUI.dimensions.hidden = Boolean(edit.properties?.groupId);
@@ -1329,6 +1333,7 @@ function bindLayoutEditor() {
   for (const action of ["group", "detach", "ungroup"]) {
     layoutUI[action]?.addEventListener("click", () => requestGroupChange(action));
   }
+  layoutUI["quick-group"].addEventListener("click", () => requestGroupChange("group"));
   layoutUI.clear.addEventListener("click", () => {
     chooseLayoutRefs([]);
     ui.canvas.focus({ preventScroll: true });
@@ -1415,7 +1420,7 @@ function bindMapToolbarTouchButtons() {
       forwardedToolbarButton = previous;
     }
   };
-  for (const toolbar of [layoutUI.toolbar, photoUI.tools, moreSummary]) {
+  for (const toolbar of [layoutUI.toolbar, photoUI.tools, moreSummary, layoutUI["quick-group"]]) {
     toolbar.addEventListener("pointerdown", beginTap);
     toolbar.addEventListener("pointercancel", () => { tap = null; });
     toolbar.addEventListener("pointerup", endTap);

@@ -8,13 +8,17 @@ const source = readFileSync(new URL("../layout-editor.js", import.meta.url), "ut
 function toolbarFixture(maxTouchPoints = 0) {
   const toolbar = new EventTarget();
   const summary = new EventTarget();
+  const quickGroup = new EventTarget();
+  quickGroup.closest = () => quickGroup;
+  quickGroup.contains = node => node === quickGroup;
+  const controls = { "layout-toolbar": toolbar, "layout-quick-group": quickGroup };
   const documentEvents = {};
   const button = { closest: () => button, contains: node => node === button };
   summary.contains = node => node === summary;
   let hit = button;
   const isTouch = runInNewContext(source + "\nbindMapToolbarTouchButtons(); touchRotationClick", {
     document: {
-      getElementById: id => id === "layout-toolbar" ? toolbar : null,
+      getElementById: id => controls[id] ?? null,
       querySelector: selector => selector === "#editor-more > summary" ? summary : null,
       addEventListener: (type, handler) => { documentEvents[type] = handler; },
       elementFromPoint: () => hit
@@ -31,8 +35,20 @@ function toolbarFixture(maxTouchPoints = 0) {
     if (type === "pointerdown") documentEvents.pointerdown(event);
     surface.dispatchEvent(event);
   };
-  return { button, summary, isTouch, pointer, documentEvents };
+  return { button, summary, quickGroup, isTouch, pointer, documentEvents };
 }
+
+test("a touch on the mobile selection header groups once even when the shortcut disappears on save", () => {
+  const { quickGroup, pointer, documentEvents } = toolbarFixture();
+  let saves = 0;
+  quickGroup.click = () => { saves++; quickGroup.disabled = true; };
+  pointer("pointerdown", "touch", {}, quickGroup);
+  pointer("pointerup", "touch", {}, quickGroup);
+  let suppressed = false;
+  documentEvents.click({ isTrusted: true, detail: 1, preventDefault() { suppressed = true; }, stopImmediatePropagation() {} });
+  assert.equal(saves, 1);
+  assert.equal(suppressed, true);
+});
 
 test("a forwarded touch or pen identifies only its button while clicking, even when WebKit reports no touch points", () => {
   const { button, isTouch, pointer, documentEvents } = toolbarFixture();

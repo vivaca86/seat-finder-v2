@@ -46,6 +46,8 @@ test("group counts match the affected items, including a linked chair that was a
   assert.deepEqual(summary(group, items, { properties: { groupId: "bank" } }),
     { subject: "책상 묶음", detail: "가구 2개 · 의자 2개 회전", kind: "group" });
   const mixed = [desk, item("wall", "wall")];
+  assert.deepEqual(summary([desk, end], [desk, end, chair]),
+    { subject: "2개 선택", detail: "가구 2개", kind: "group" });
   const active = summary(mixed, [...mixed, chair], { action: "move" });
   assert.deepEqual(active, { subject: "여러 요소", detail: "가구 1개 · 의자 1개 · 시설 1개 이동", kind: "group" });
   assert.deepEqual(summary(mixed, [...mixed, chair], { action: "move" }, { error: "occupied" }), active);

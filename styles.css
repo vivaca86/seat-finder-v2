@@ -365,6 +365,11 @@ body {
 }
 .header-action:hover { background: #293141; border-color: #637088; }
 .header-action:disabled { color: #aeb8cc; }
+#layout-quick-group {
+  flex: none; min-height: 44px; min-width: 50px; padding-inline: 10px;
+  background: #e6ecff; color: #243f91; border-color: transparent;
+}
+#layout-quick-group:disabled { opacity: .55; }
 .guide-nav { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 11px; align-items: center; }
 .guide-nav h2 { font-size: 22px; line-height: 1.2; letter-spacing: -.05em; }
 .floor-picker { display: contents; }

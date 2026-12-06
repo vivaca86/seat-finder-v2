@@ -7,7 +7,7 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=edit-safety-1">
+  <link rel="stylesheet" href="styles.css?v=quick-group-1">
   <script defer src="workstations.js?v=end-worktops-1"></script>
   <script defer src="desk-placement.js?v=mobile-resume-1"></script>
   <script defer src="floor-objects.js?v=mobile-scope-1"></script>
@@ -18,7 +18,7 @@
   <script defer src="assets/floor-worktops.js"></script>
   <script defer src="map-view.js?v=edit-safety-1"></script>
   <script defer src="desk-groups.js?v=mobile-resume-1"></script>
-  <script defer src="layout-editor.js?v=touch-rotate-2"></script>
+  <script defer src="layout-editor.js?v=quick-group-1"></script>
   <script defer src="seat-sync.js?v=mobile-resume-1"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
   <script defer src="batch-entry.js?v=mobile-resume-1"></script>
@@ -44,12 +44,13 @@
   <header class="site-header">
     <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#3861ff"/><path d="m7 22 11-14 11 4-11 15-7-2 8-11 3 1-5 7" fill="none" stroke="white" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/></svg><h1>자리 지도</h1></div>
     <p class="toolbar-title" id="register-page-title" hidden>좌석 편집</p>
-    <div class="layout-selection-hint" id="layout-selection-hint" role="status" aria-atomic="true" hidden>
+    <div class="layout-selection-hint" id="layout-selection-hint" hidden>
       <span class="layout-hint-icon" aria-hidden="true"><svg class="app-icon"><use id="layout-hint-symbol" href="#i-selection"></use></svg></span>
-      <div class="layout-hint-copy">
+      <div class="layout-hint-copy" role="status" aria-atomic="true">
         <div class="layout-hint-title"><strong id="layout-hint-subject"></strong><span id="layout-hint-blocked" hidden>적용 불가</span></div>
         <span id="layout-hint-detail"></span>
       </div>
+      <button type="button" class="header-action" id="layout-quick-group" aria-label="선택한 책상·좌석 묶기" hidden>묶기</button>
     </div>
     <div class="header-actions">
       <button type="button" class="header-action" id="switch-mode" aria-label="좌석 편집" title="좌석 편집" aria-haspopup="dialog">
