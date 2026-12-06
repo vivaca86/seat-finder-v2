@@ -1,6 +1,7 @@
 // Keep an unfinished number in this tab only. A restored draft still goes through
 // the editor password and the normal transactional save checks.
 const seatNumberDraftKey = "seat-finder-v2:number-draft:1";
+let activeNumberCheckpoint = null;
 const recentSeatNumbers = new Map();
 
 function numericSeatSuffix(code, zone) {
@@ -148,6 +149,11 @@ function readSeatNumberDraft() {
     if (!saved.original && !saved.pickedSpot && saved.needsSelection !== true) return null;
     if (saved.pickedSpot && (typeof saved.spotId !== "string" ||
         !Number.isFinite(saved.x) || !Number.isFinite(saved.y))) return null;
+    if (!saved.needsSelection && !saved.requestLocationChange && !saved.createFromDeleted) {
+      if (!saved.original && (!saved.value || (!saved.keepZone && saved.autoSuggestedSuffix === saved.value))) return null;
+      if (saved.original && !saved.pickedSpot && saved.zone === saved.original.zone &&
+          saved.value === saved.original.code.slice(saved.zone.length)) return null;
+    }
     return saved;
   } catch {
     return null;
@@ -162,6 +168,9 @@ function warnNumberDraftExit(event) {
 
 function clearSeatNumberDraft() {
   window.removeEventListener("beforeunload", warnNumberDraftExit);
+  // A clean selection or its Cancel button does not own a deferred checkpoint.
+  if (!activeNumberCheckpoint || activeNumberCheckpoint !== state.draft) return;
+  activeNumberCheckpoint = null;
   try { window.sessionStorage.removeItem(seatNumberDraftKey); } catch { /* Storage may be disabled. */ }
 }
 
@@ -170,13 +179,14 @@ function rememberSeatNumberDraft() {
   if (!draft || !seatSync.canEdit || state.confirming) return;
   const value = ui.register.value;
   if (canLeaveSeatDraft() || (!draft.needsSelection && !draft.original && !value)) return clearSeatNumberDraft();
-  const saved = { floor: state.floor, value, original: draft.original, zone: draft.zone, pickedSpot: !!draft.pickedSpot,
+  const saved = { floor: state.floor, value, savedAt: Date.now(), original: draft.original, zone: draft.zone, pickedSpot: !!draft.pickedSpot,
     spotId: draft.spotId, x: draft.x, y: draft.y, keepZone: !!draft.keepZone,
     needsSelection: !!draft.needsSelection, createFromDeleted: !!draft.createFromDeleted };
   if (draft.requestLocationChange) saved.requestLocationChange = true;
   if (draft.autoSuggestedSuffix === value) saved.autoSuggestedSuffix = value;
   try {
     window.sessionStorage.setItem(seatNumberDraftKey, JSON.stringify(saved));
+    activeNumberCheckpoint = draft;
     window.removeEventListener("beforeunload", warnNumberDraftExit);
   } catch {
     window.addEventListener("beforeunload", warnNumberDraftExit);

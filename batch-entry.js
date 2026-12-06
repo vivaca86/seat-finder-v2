@@ -45,7 +45,7 @@ function clearBatchDraft() {
 function rememberBatchDraft(batch) {
   if (!batchHasNext(batch)) return clearBatchDraft();
   try {
-    window.sessionStorage.setItem(batchDraftKey, JSON.stringify(batch));
+    window.sessionStorage.setItem(batchDraftKey, JSON.stringify({ ...batch, savedAt: Date.now() }));
     window.removeEventListener("beforeunload", warnBatchExit);
   } catch {
     window.addEventListener("beforeunload", warnBatchExit);

@@ -322,12 +322,17 @@ function findAddressUrl(floor, seat = "") {
   return url;
 }
 
+function findFloorFromUrl(url) {
+  return url.searchParams.get("floor") ?? seatPrefix.exec(codeKey(url.searchParams.get("seat") ?? ""))?.[1] ?? initialFloor;
+}
+
 function rememberFindAddress(seat = "", { replace = false, results = null } = {}) {
   if (state.mode !== "find") return;
   const url = findAddressUrl(state.floor, seat);
   const current = history.state ?? {};
-  if (url.href === location.href && !results && !current.findResults) return;
+  if (url.href === location.href && !results && !current.findResults && !current.findReloadFloor) return;
   const next = { ...current };
+  delete next.findReloadFloor;
   if (results) next.findResults = results;
   else delete next.findResults;
   const method = replace || url.href === location.href ? "replaceState" : "pushState";
@@ -385,7 +390,7 @@ function finishFindAddress() {
   }
 }
 
-function restoreFindAddress(event) {
+function restoreFindAddress(event, reload = false) {
   const url = new URL(location.href);
   if (url.searchParams.get("editor-upgrade") === "2") return;
   if (state.mode !== "find") {
@@ -398,12 +403,16 @@ function restoreFindAddress(event) {
   }
   deferredFindAddress = false;
   const seat = url.searchParams.get("seat") ?? "";
-  const number = url.searchParams.get("floor") ?? seatPrefix.exec(codeKey(seat))?.[1] ?? initialFloor;
+  const results = history.state?.findResults;
+  const visibleFloor = reload && history.state?.findReloadFloor;
+  const number = floors.has(visibleFloor) ? visibleFloor : findFloorFromUrl(url);
   const valid = floors.has(number);
   const floor = valid ? number : initialFloor;
-  const results = history.state?.findResults;
   chooseFloor(floor, { restoring: true });
-  if (!valid || (url.searchParams.has("seat") && (!seat.trim() || seat.length > 48))) {
+  if (!reload) rememberReloadFloor();
+  if (reload) {
+    rememberFindAddress("", { replace: true });
+  } else if (!valid || (url.searchParams.has("seat") && (!seat.trim() || seat.length > 48))) {
     showMessage(ui.searchMessage, `좌석 안내 주소를 확인해 주세요. ${floor}층 전체를 표시합니다.`);
     rememberFindAddress("", { replace: true });
   } else if (seat || (typeof results?.query === "string" && results.query.length <= 48)) {
@@ -411,6 +420,39 @@ function restoreFindAddress(event) {
     finishFindAddress();
   }
   renderFind();
+}
+
+function rememberReloadFloor() {
+  // A typed preview or an edit can display a different floor from the last committed viewer URL.
+  const url = new URL(location.href);
+  if (!floors.has(state.floor) || url.searchParams.get("editor-upgrade") === "2") return;
+  const differs = state.floor !== findFloorFromUrl(url);
+  const saved = history.state?.findReloadFloor;
+  if (differs ? saved === state.floor : !saved) return;
+  const next = { ...history.state };
+  if (differs) next.findReloadFloor = state.floor;
+  else delete next.findReloadFloor;
+  history.replaceState(next, "");
+}
+
+function restoreInitialFindAddress() {
+  const perf = window.performance;
+  const navigation = perf?.getEntriesByType?.("navigation")[0];
+  const reload = navigation ? navigation.type === "reload" : perf?.navigation?.type === 1;
+  restoreFindAddress(undefined, reload);
+  if (!reload || new URL(location.href).searchParams.get("editor-upgrade") === "2") return;
+  // Some browsers restore form values after pageshow. Preserve any input made during loading.
+  let typed = false;
+  const onInput = () => { typed = true; };
+  ui.search.addEventListener("input", onInput, { once: true });
+  window.addEventListener("pageshow", () => setTimeout(() => {
+    ui.search.removeEventListener("input", onInput);
+    if (!typed && ui.search.value && state.mode === "find" && !state.query && !state.selectedId &&
+        !pendingFindAddress && !pendingSeatSearch) {
+      ui.search.value = "";
+      renderFind();
+    }
+  }, 0), { once: true });
 }
 
 function renderFindConnection() {
@@ -469,7 +511,7 @@ function buildFloorOptions() {
   renderFloorPicker();
 }
 
-function setActiveFloor(number) {
+function setActiveFloor(number, { remember = true } = {}) {
   const floor = floors.get(number);
   if (!floor || state.floor === number || state.busy || state.draft || state.spotEdit || state.batch || state.photoEdit ||
       state.layoutEdit?.action || state.layoutEdit?.properties) return false;
@@ -480,13 +522,14 @@ function setActiveFloor(number) {
   refreshSeatData();
   mapView.setPlan(floor.plan);
   renderFloorPicker();
+  if (remember) rememberReloadFloor();
   return true;
 }
 
 function chooseFloor(number, { restoring = false } = {}) {
   if (!floors.has(number) || ui.floorToggle.disabled || ui.floorPicker.hidden) return;
   setFloorMenu(false);
-  if (!setActiveFloor(number) && state.layoutEdit) resetLayoutEditor();
+  if (!setActiveFloor(number, { remember: false }) && state.layoutEdit) resetLayoutEditor();
   state.selectedId = null;
   state.query = "";
   pendingSeatSearch = null;
@@ -503,7 +546,8 @@ function chooseFloor(number, { restoring = false } = {}) {
   renderPins();
   mapView.fit();
   if (!restoring) {
-    rememberFindAddress();
+    if (state.mode === "find") rememberFindAddress();
+    else rememberReloadFloor();
     ui.floorToggle.focus({ preventScroll: true });
   }
 }
@@ -1438,7 +1482,7 @@ window.addEventListener("offline", () => {
   seatSync.waitingForServer = true;
   renderFindConnection();
 });
-restoreFindAddress();
+restoreInitialFindAddress();
 renderFind();
 renderRegister();
 renderRegistered();

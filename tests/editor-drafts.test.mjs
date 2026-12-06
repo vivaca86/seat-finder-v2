@@ -75,6 +75,42 @@ test("a number survives a reload in this tab, requires editor access, and remain
   assert.equal(f.api.readSeatNumberDraft(), null);
 });
 
+test("opening or closing a clean chair keeps a skipped checkpoint; saving or cancelling the resumed edit clears it", () => {
+  for (const save of [false, true]) {
+    const f = numberDraftFixture();
+    f.api.rememberSeatNumberDraft();
+    const checkpoint = f.api.readSeatNumberDraft();
+    f.reload();
+    f.state.mode = "register";
+    f.state.floor = "8";
+    f.api.editSeat(f.original);
+    assert.equal(f.api.readSeatNumberDraft().value, checkpoint.value);
+    f.api.clearSeatNumberDraft(); // Cancel a clean registered chair.
+    f.api.pickSeatLocation(f.points[1], "touch");
+    f.api.clearSeatNumberDraft(); // Cancel a clean suggested number.
+    assert.equal(f.api.readSeatNumberDraft().savedAt, checkpoint.savedAt);
+    f.reload();
+    f.api.resumeSeatNumberDraft(f.api.readSeatNumberDraft());
+    if (save) assert.equal(f.api.storeSeatNumber(f.state, f.state.draft, "8N490", "8N", f.original.id), undefined);
+    f.api.clearSeatNumberDraft();
+    assert.equal(f.api.readSeatNumberDraft(), null);
+    assert.equal(f.state.seats[0].code, save ? "8N490" : "8N49");
+  }
+});
+
+test("legacy clean selection snapshots do not offer to resume or change stored data", () => {
+  const f = numberDraftFixture();
+  for (const saved of [
+    { floor: "8", original: f.original, zone: "8N", value: "49" },
+    { floor: "8", ...f.points[1], pickedSpot: true, spotId: "p2", value: "50", autoSuggestedSuffix: "50" }
+  ]) {
+    const text = JSON.stringify(saved), key = "seat-finder-v2:number-draft:1";
+    f.sessionStorage.setItem(key, text);
+    assert.equal(f.api.readSeatNumberDraft(), null);
+    assert.equal(f.sessionStorage.getItem(key), text);
+  }
+});
+
 test("resuming a selected chair recognizes its unchanged suggestion and never treats a manual value as automatic", () => {
   for (const changedTarget of [false, true]) {
     for (const typed of [false, true]) {

@@ -171,20 +171,23 @@ class Control extends EventTarget {
   focus() {}
   setAttribute() {}
   removeAttribute() {}
+  replaceChildren() {}
   showModal() { this.open = true; }
   close() { this.open = false; this.dispatchEvent(new Event("close")); }
 }
 
-function uiFixture({ fetch, href } = {}) {
+function uiFixture({ fetch, href, selectedId = "chosen", storage = new Map() } = {}) {
   const nodes = new Map();
   const get = id => {
     if (!nodes.has(id)) nodes.set(id, new Control());
     return nodes.get(id);
   };
   const win = new Control();
+  win.sessionStorage = { getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
   const visits = [];
   win.location = { href: href ?? "https://example.invalid/#edit=retired-test-link", assign: url => visits.push(url.href) };
-  const state = { floor: "8", mode: "find", selectedId: "chosen", seats: [{ id: "chosen" }] }, opened = [];
+  const state = { floor: "8", mode: "find", selectedId, seats: [{ id: "chosen" }] }, opened = [];
   const attempts = [];
   const store = {
     disableEditor() {}, watchFloorUndo: () => () => {},
@@ -203,13 +206,49 @@ function uiFixture({ fetch, href } = {}) {
     document: { getElementById: get, scripts: fetch ? [tag("seat-sync.js?v=current")] : [] },
     window: win, history: { replaceState: (_, __, url) => { win.location.href = url.href; } },
     fetch, crypto: webcrypto, navigator: { onLine: true }, setTimeout, clearTimeout, AbortController, DOMParser: Parser,
-    floors: new Set(["6", "8"]), setActiveFloor: floor => { state.floor = floor; },
-    URL, URLSearchParams, state, store, ui: { mode: get("switch-mode") }, renderRegister() {}, showMessage() {},
+    floors: new Map(["6", "8"].map(floor => [floor, { zones: [floor + "N", floor + "S"] }])), setActiveFloor: floor => { state.floor = floor; },
+    URL, URLSearchParams, state, store, ui: { mode: get("switch-mode"), canvas: get("floor-map"), editorMore: get("editor-more") },
+    Option: class {}, renderRegister() {}, renderPins() {}, showMessage() {},
+    allSeatSpots: () => [{ id: "p", x: 1, y: 2 }], claimedSpotId: seat => seat.spotId,
+    sameSeatCoordinates: (a, b) => a.x === b.x && a.y === b.y, mapView: { focus() {} },
+    selectDraft: (draft, value) => { state.draft = draft; get("register").value = value; },
     deskForRegistration: () => null, hasActiveEditorTool: () => false, editSeat: seat => opened.push(seat.id),
     changeMode: mode => { state.mode = mode; }
   });
   return { api, get, win, state, opened, attempts, visits };
 }
+
+test("a reload or ordinary editor login never selects a deferred task; an explicit check resumes the latest number or list", async () => {
+  for (const latest of ["number", "list"]) {
+    const number = { floor: "6", zone: "6N", pickedSpot: true, spotId: "p", x: 1, y: 2,
+      value: "-027", savedAt: latest === "number" ? 2 : 1 };
+    const list = { floor: "6", zone: "6S", list: ["21", "23"], index: 1, saved: 1,
+      last: null, pendingId: null, savedAt: latest === "list" ? 2 : 1 };
+    const storage = new Map([["seat-finder-v2:number-draft:1", JSON.stringify(number)],
+      ["seat-finder-v2:batch-draft:1", JSON.stringify(list)]]);
+    for (const resume of [false, true]) {
+      const f = uiFixture({ storage, selectedId: null });
+      assert.equal(f.state.mode, "find");
+      assert.equal(f.state.selectedId, null);
+      assert.equal(f.attempts.length, 0);
+      f.api.request();
+      assert.equal(f.get("editor-draft-option").hidden, false);
+      assert.equal(f.get("editor-draft-resume").checked, false);
+      assert.match(f.get("editor-draft-label").textContent, latest === "number" ? /미저장 번호/ : /목록/);
+      f.get("editor-draft-resume").checked = resume;
+      f.get("editor-password").value = "fixture";
+      const submit = f.api.submit();
+      f.attempts[0].resolve(true);
+      await submit;
+      assert.equal(f.state.mode, "register");
+      assert.deepEqual(f.opened, []);
+      assert.equal(f.state.floor, resume ? "6" : "8");
+      assert.equal(f.state.draft?.spotId, resume && latest === "number" ? "p" : undefined);
+      assert.equal(f.state.batch?.index, resume && latest === "list" ? 1 : undefined);
+      assert.equal(storage.size, 2);
+    }
+  }
+});
 
 test("the seat shortcut requires a live dialog submission and a late success cannot open another request", async () => {
   const { api, get, win, state, opened, attempts } = uiFixture();

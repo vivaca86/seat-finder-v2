@@ -170,13 +170,15 @@ function requestEditorEntry() {
   pendingSeatEdit = { floor: state.floor, id: state.selectedId };
   editorUI.form.reset();
   const numberDraft = readSeatNumberDraft();
-  const batchDraft = numberDraft ? null : readBatchDraft();
-  const saved = numberDraft ?? batchDraft;
+  const batchDraft = readBatchDraft();
+  const resumeBatch = batchDraft && (!numberDraft || (batchDraft.savedAt ?? 0) > (numberDraft.savedAt ?? 0));
+  const saved = resumeBatch ? batchDraft : numberDraft;
   editorUI["draft-option"].hidden = !saved;
   if (saved) {
-    Object.assign(pendingSeatEdit, { numberDraft, batchDraft });
-    editorUI["draft-resume"].checked = true;
-    const task = batchDraft ? `${batchTaskLabel(batchDraft)} 이어서 하기` : "미저장 번호 이어서 편집";
+    if (resumeBatch) pendingSeatEdit.batchDraft = saved;
+    else pendingSeatEdit.numberDraft = saved;
+    editorUI["draft-resume"].checked = false;
+    const task = resumeBatch ? `${batchTaskLabel(saved)} 이어서 하기` : "미저장 번호 이어서 편집";
     editorUI["draft-label"].textContent = `${saved.floor}층 ${task}`;
   }
   clearEditorFormError();
@@ -210,8 +212,6 @@ function completeEditorEntry(target) {
     } else if (resume && target.numberDraft) {
       resumeSeatNumberDraft(target.numberDraft);
     } else {
-      if (target.numberDraft) clearSeatNumberDraft();
-      if (target.batchDraft) clearBatchDraft();
       enterInspectedSeatEdit(target);
     }
   } finally {
