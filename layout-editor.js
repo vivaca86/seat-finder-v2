@@ -261,7 +261,10 @@ function layoutPainting(placement) {
       seam: placement.seam
     };
   }
-  return { parts, selection: edit ? selectedLayoutItems().map(item => item.object) : [] };
+  const selection = edit ? selectedLayoutItems().map(item => item.object) : [];
+  const review = edit?.action === "remove" ? edit.review : state.spotEdit?.removal ?? (state.confirming ? state.draft?.removal : null);
+  if (review?.deskIds.length) selection.push(...parts.filter(part => review.deskIds.includes(part.id)));
+  return { parts, selection };
 }
 
 function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
@@ -457,8 +460,11 @@ function pickRegisteredLayoutSeat(seat) {
   chooseLayoutRefs([spot ? { id, kind: "seat" } : { id: seat.id, kind: "seat", legacySeatId: seat.id }]);
 }
 
-function affectedLayoutSeats(selection) {
-  return selection.flatMap(item => item.seats?.seats ?? []);
+function layoutRemovalImpact(layout, removing) {
+  const removedParts = new Set(removing.filter(item => !item.seats).map(item => item.ref.id));
+  const removedSpots = new Set(removing.flatMap(item => item.seats?.spot ? [item.seats.spot.id] : []));
+  const deskIds = deskIdsForSpots(layout, removedSpots).filter(id => !removedParts.has(id));
+  return { seats: removing.flatMap(item => item.seats?.seats ?? []), deskIds };
 }
 
 function layoutSnapDistance(rotating = false) {
@@ -479,7 +485,7 @@ function hoverLayoutDesk(point) {
   renderPins();
 }
 
-function beginLayoutDeskDrag(start) {
+function beginLayoutDeskDrag(start, pointerType) {
   const edit = state.layoutEdit;
   if (!edit || state.busy || !seatSync.canEdit || edit.action || edit.properties || edit.region) return null;
   const board = mapView.plan.toBoard(start);
@@ -487,7 +493,10 @@ function beginLayoutDeskDrag(start) {
   if (hit?.kind !== "desk") return null;
   const previous = edit.selected;
   const ref = { id: hit.id, kind: hit.kind };
-  if (!previous.some(item => layoutRefKey(item) === layoutRefKey(ref))) edit.selected = expandDeskGroupSelection([ref]);
+  if (!previous.some(item => layoutRefKey(item) === layoutRefKey(ref))) {
+    if (pointerType === "touch") return null;
+    edit.selected = expandDeskGroupSelection([ref]);
+  }
   Object.assign(edit, { action: "move", point: start, dragging: true, heading: undefined, hoverPoint: null, grabbedId: hit.id, grabOrigin: board,
     snapDistance: layoutSnapDistance(), baseRevision: seatSync.records.get(state.floor)?.revision ?? 0 });
   renderPins();
@@ -526,11 +535,11 @@ function startLayoutAction(action) {
     snapDistance: layoutSnapDistance(), baseRevision: seatSync.records.get(state.floor)?.revision ?? 0,
     adding: layoutUI.kind.value, newSpotId: action === "add" ? `manual-${crypto.randomUUID()}` : null, properties: false });
   if (action === "add") edit.selected = [];
-  const seats = action === "remove" ? affectedLayoutSeats(withWorkstationSeats(state, selected)) : [];
-  edit.review = JSON.stringify(seats);
+  edit.review = action === "remove" ? layoutRemovalImpact(state, withWorkstationSeats(state, selected)) : null;
+  const seats = edit.review?.seats ?? [];
   const seatCodes = seats.slice(0, 3).map(seat => seat.code).join(", ");
   const summary = seats.length > 3 ? `${seatCodes} 외 ${seats.length - 3}개` : seatCodes;
-  presentLayoutChange(summary ? `함께 삭제될 번호 ${summary}` : "");
+  presentLayoutChange([summary && `함께 삭제될 번호 ${summary}`, deskUnlinkNotice(edit.review?.deskIds)].filter(Boolean).join(" · "));
   (action === "remove" ? layoutUI.apply : ui.canvas).focus({ preventScroll: true });
 }
 
@@ -722,7 +731,7 @@ function updateLayoutObjects(layout, edit, action, properties) {
   }
   if (action === "remove") {
     const removing = withWorkstationSeats(layout, selected);
-    if (JSON.stringify(affectedLayoutSeats(removing)) !== edit.review) {
+    if (JSON.stringify(layoutRemovalImpact(layout, removing)) !== JSON.stringify(edit.review)) {
       return { error: "좌석 정보가 바뀌었습니다. 다시 확인하세요." };
     }
     const parts = new Set();
@@ -759,6 +768,9 @@ async function saveLayoutChange(action, properties) {
   let failed = false;
   try {
     const result = await updateSeatData((layout, revision) => {
+      if (action === "remove" && pending.baseRevision !== revision) {
+        return { error: "도면이 변경되었습니다. 삭제할 대상을 다시 확인하세요." };
+      }
       if (["add", "move", "rotate-group", "resize"].includes(action) && pending.baseRevision !== revision) {
         return { error: "도면이 변경되었습니다. 새 배치를 확인한 뒤 다시 놓아 주세요." };
       }

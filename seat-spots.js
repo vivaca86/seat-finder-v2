@@ -64,3 +64,23 @@ function nearestSeatSpot(spots, point, radius, horizontalScale = 1) {
   }
   return closest;
 }
+
+function applySpotRemoval(layout, { spot, seats }, floor = floors.get(state.floor)) {
+  if (spot) {
+    layout.customSpots = layout.customSpots.filter(item => item.id !== spot.id);
+    // Removing an override must also hide the original chair with the same ID.
+    if (!layout.removedSpotIds.includes(spot.id) && floor.spots.some(item => item.id === spot.id)) {
+      layout.removedSpotIds.push(spot.id);
+    }
+    const parts = layout.objects ?? floor.plan.objects;
+    if (parts.some(part => part.kind === "desk" && part.spotId === spot.id)) {
+      layout.objects = parts.map(part => {
+        if (part.kind !== "desk" || part.spotId !== spot.id) return part;
+        const { spotId, ...desk } = part;
+        return desk;
+      });
+    }
+  }
+  const ids = new Set(seats.map(seat => seat.id));
+  layout.seats = layout.seats.filter(seat => !ids.has(seat.id));
+}

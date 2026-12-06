@@ -1,5 +1,5 @@
 class MapView {
-  constructor(stage, markerLayer, { plan, pick, selectRegion, zoomChange, beginPartDrag, hoverPart }) {
+  constructor(stage, markerLayer, { plan, pick, selectRegion, zoomChange, beginPartDrag, hoverPart, ambiguousTouch }) {
     this.canvas = stage.querySelector("canvas");
     this.ctx = this.canvas.getContext("2d");
     this.areaLabel = stage.querySelector(".map-area-label");
@@ -11,6 +11,7 @@ class MapView {
     this.pick = pick;
     this.beginPartDrag = beginPartDrag;
     this.hoverPart = hoverPart;
+    this.ambiguousTouch = ambiguousTouch;
     this.selectRegion = selectRegion;
     this.zoomChange = zoomChange;
     this.pointers = new Map();
@@ -41,8 +42,43 @@ class MapView {
   get boardScale() { return this.plan.frame.height * this.scale / boardSize; }
   get seatTargetRadius() { return Math.max(3.2, Math.min(8, this.boardScale * 3.2)); }
 
-  seatTargetAt(point) {
-    return nearestSeatSpot(this.seatTargets, point, (this.seatTargetRadius + 1) / this.scale, this.plan.horizontalScale);
+  seatTargetAt(point, radius = this.seatTargetRadius + 1) {
+    return nearestSeatSpot(this.seatTargets, point, radius / this.scale, this.plan.horizontalScale);
+  }
+
+  touchSeatAt(point) {
+    if (!this.pickTouchSeats) return null;
+    const radius = this.showSeatTargets ? 10 : this.seatTargetRadius + 1;
+    const scale = this.scale, scaleX = scale * this.plan.horizontalScale;
+    const distance = seat => Math.hypot((seat.x - point.x) * scaleX, (seat.y - point.y) * scale);
+    const spot = this.seatTargetAt(point, radius);
+    let hit = spot ? { kind: "spot", point: spot } : null;
+    let best = spot ? distance(spot) : Infinity;
+    for (const marker of this.markers.values()) {
+      if (marker.point.draft || marker.node.hidden) continue;
+      const pixels = distance(marker.point);
+      if (pixels > best || pixels > Math.max(radius, marker.node.offsetWidth / 2)) continue;
+      best = pixels;
+      hit = { kind: "registered", point: marker.point };
+    }
+    return hit;
+  }
+
+  pickTouchTap({ floorPoint, hit }, end) {
+    const last = this.touchSeatAt(end);
+    if (last && (!hit || last.kind !== hit.kind || last.point.id !== hit.point.id)) {
+      if (hit) this.ambiguousTouch?.();
+      return;
+    }
+    if (!hit) {
+      this.pick(floorPoint, "touch");
+      return;
+    }
+    const current = this.touchSeatAt(floorPoint);
+    if (!current || current.kind !== hit.kind || current.point.id !== hit.point.id ||
+        current.point.x !== hit.point.x || current.point.y !== hit.point.y) return;
+    if (hit.kind === "registered") this.selectMarker(hit.point.id);
+    else this.pick(current.point, "touch");
   }
 
   setPlan(plan) {
@@ -50,11 +86,12 @@ class MapView {
     this.fit();
   }
 
-  setSeatLayout(points, targets, showTargets = true, labels = []) {
+  setSeatLayout(points, targets, showTargets = true, labels = [], pickTouchSeats = true) {
     this.seatPoints = points;
     this.seatLabels = labels;
     this.seatTargets = targets;
     this.showSeatTargets = showTargets;
+    this.pickTouchSeats = pickTouchSeats;
     if (!targets.length) this.canvas.classList.remove("is-spot-hovered");
     this.requestDraw();
   }
@@ -173,14 +210,31 @@ class MapView {
       this.zoomAt(Math.exp(-pixels * 0.0016), this.screenPoint(event));
     }, { passive: false });
 
-    let touchPick = null;
-    this.canvas.addEventListener("pointerdown", event => {
-      touchPick = null;
+    const stage = this.canvas.parentElement;
+    const isMapSurface = node => node === this.canvas || node === stage || this.markerLayer.contains(node);
+    let touchStart = null, suppressTouchClick = false;
+    document.addEventListener("pointerdown", event => {
+      suppressTouchClick = event.pointerType === "touch" && event.button === 0 && isMapSurface(event.target);
+    }, true);
+    // Selection can open a form under the finger before the compatibility click arrives.
+    document.addEventListener("click", event => {
+      if (!suppressTouchClick || !event.detail) return;
+      suppressTouchClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+    stage.addEventListener("pointerdown", event => {
+      touchStart = null;
       if (event.button !== 0) return;
+      if (event.target !== this.canvas && (event.pointerType !== "touch" || !isMapSurface(event.target))) return;
       const point = this.screenPoint(event);
       if (this.pointers.size === 0) {
         this.downPoint = point;
         this.moved = false;
+        if (event.pointerType === "touch") {
+          const floorPoint = this.toFloor(point);
+          touchStart = { floorPoint, hit: this.touchSeatAt(floorPoint) };
+        }
         if (this.regionSelecting) {
           event.preventDefault();
           const start = this.insideScreen(point);
@@ -231,7 +285,7 @@ class MapView {
         const dragThreshold = event.pointerType === "touch" ? 10 : 5;
         if (Math.hypot(dx, dy) <= dragThreshold) return;
         this.moved = true;
-        this.partDrag = this.beginPartDrag(this.toFloor(this.downPoint));
+        this.partDrag = this.beginPartDrag(this.toFloor(this.downPoint), event.pointerType);
         if (this.partDrag) this.partDrag.move(this.toFloor(next));
         else this.pan(dx, dy);
       }
@@ -264,22 +318,17 @@ class MapView {
         }
       }
       if (event.type === "pointerup" && !this.moved) {
-        const point = this.toFloor(this.screenPoint(event));
-        // Opening the form on touchend can send the following native click to a form button.
-        if (event.pointerType === "touch") touchPick = point;
-        else this.pick(point, event.pointerType);
+        const end = this.screenPoint(event);
+        const point = this.toFloor(end);
+        if (event.pointerType !== "touch") this.pick(point, event.pointerType);
+        else if (touchStart && Math.hypot(end.x - this.downPoint.x, end.y - this.downPoint.y) <= 10) {
+          this.pickTouchTap(touchStart, point);
+        }
       }
     };
     for (const eventName of ["pointerup", "pointercancel", "lostpointercapture"]) {
       this.canvas.addEventListener(eventName, finishPointer);
     }
-    this.canvas.addEventListener("click", () => {
-      if (!touchPick) return;
-      const point = touchPick;
-      touchPick = null;
-      this.pick(point, "touch");
-    });
-
     this.canvas.addEventListener("keydown", event => {
       const step = event.shiftKey ? 8 : 64;
       switch (event.key) {
@@ -304,6 +353,7 @@ class MapView {
   }
 
   setMarkers(seats, activeId, draft, select) {
+    this.selectMarker = select;
     const points = seats.filter(seat => seat.id !== draft?.id).map(seat => ({ ...seat, active: seat.id === activeId }));
     if (draft) points.push({ ...draft, id: "draft", draft: true, code: draft.label ?? `${draft.zone} 위치 선택` });
     const remaining = new Set(this.markers.keys());
@@ -317,7 +367,7 @@ class MapView {
           node.setAttribute("aria-hidden", "true");
         } else {
           node.type = "button";
-          node.addEventListener("click", () => select(point.id));
+          node.addEventListener("click", () => this.selectMarker(point.id));
         }
         const label = document.createElement("span");
         label.className = "marker-label";

@@ -273,6 +273,7 @@ body.is-placing-part .map-stage canvas { cursor: crosshair; }
 .map-stage canvas.is-panning, body.is-placing-spot .map-stage canvas.is-panning,
 body.is-layout-editing .map-stage canvas.is-panning { cursor: grabbing; }
 .map-stage canvas:focus-visible { outline-offset: -3px; }
+.marker-layer .map-marker { touch-action: none; }
 .marker-layer.is-selecting-region .map-marker, .is-picking-edge .map-marker { pointer-events: none; }
 body.is-picking-edge .map-stage canvas { cursor: crosshair; }
 @media (pointer: coarse) {
