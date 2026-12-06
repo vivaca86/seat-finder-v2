@@ -3,11 +3,13 @@ class MapView {
     this.canvas = stage.querySelector("canvas");
     this.ctx = this.canvas.getContext("2d");
     this.areaLabel = stage.querySelector(".map-area-label");
+    this.miniMap = document.getElementById("app-mini-map");
     this.rotationHandle = stage.querySelector(".map-rotation-handle");
     this.markerLayer = markerLayer;
     this.markers = new Map();
     this.seatPoints = [];
     this.seatTargets = [];
+    this.numberLabels = [];
     this.pick = pick;
     this.beginPartDrag = beginPartDrag;
     this.hoverPart = hoverPart;
@@ -48,6 +50,8 @@ class MapView {
 
   touchSeatAt(point) {
     if (!this.pickTouchSeats) return null;
+    const numbered = this.numberAt(point);
+    if (numbered) return { kind: "registered", point: numbered };
     const radius = this.showSeatTargets ? 10 : this.seatTargetRadius + 1;
     const scale = this.scale, scaleX = scale * this.plan.horizontalScale;
     const distance = seat => Math.hypot((seat.x - point.x) * scaleX, (seat.y - point.y) * scale);
@@ -81,14 +85,24 @@ class MapView {
     else this.pick(current.point, "touch");
   }
 
+  numberAt(point) {
+    if (!this.numberLabels?.length) return null;
+    const p = this.plan.toBoard(point);
+    return this.numberLabels.find(label =>
+      Math.abs(label.x - p.x) <= label.w / 2 && Math.abs(label.y - p.y) <= label.h / 2)?.seat;
+  }
+
   setPlan(plan) {
     this.plan = plan;
+    this.numberLabels = [];
+    this.parts = undefined;
     this.fit();
   }
 
   setSeatLayout(points, targets, showTargets = true, labels = [], pickTouchSeats = true) {
     this.seatPoints = points;
     this.seatLabels = labels;
+    this.numberLabels = [];
     this.seatTargets = targets;
     this.showSeatTargets = showTargets;
     this.pickTouchSeats = pickTouchSeats;
@@ -105,6 +119,22 @@ class MapView {
     this.availableEdges = availableEdges;
     if (!rotationPart) this.rotationHandle.hidden = true;
     this.requestDraw();
+  }
+
+  guideAt(point, padding, target) {
+    if (!this.availableEdges?.length) return null;
+    // Prefer the painted line at a shared vertex without stealing a tap on a closer, blocked side.
+    const raw = target ? Math.min(...deskGeometry(target).joints.map(seam => distanceToDeskJoint(point, seam))) : Infinity;
+    let distance = Math.min(padding, raw + 1 / this.boardScale);
+    let closest;
+    for (const edge of this.availableEdges) {
+      const gap = distanceToDeskJoint(point, edge.seam);
+      if (gap > distance) continue;
+      if (gap === distance && closest && edge.targetId !== target?.id) continue;
+      closest = edge;
+      distance = gap;
+    }
+    return closest ? { targetId: closest.targetId, point: midpointOf(...closest.seam) } : null;
   }
 
   setPhotoReference(photo) {
@@ -124,6 +154,7 @@ class MapView {
   }
 
   moveTo(point, zoom) {
+    this.pendingView = null;
     const { x, y, width, height } = this.plan.frame;
     this.center = {
       x: Math.max(x, Math.min(x + width, point.x)),
@@ -144,11 +175,29 @@ class MapView {
   }
 
   showSearchSeat(point) {
+    this.frameWorkspaces(point, this.width < 620 ? 2.8 : 3.4);
+  }
+
+  showFloorWorkspaces() {
+    const desks = (this.parts ?? this.plan.objects).filter(part => part.kind === "desk");
+    if (!desks.length) { this.fit(); return; }
+    const preferred = { x: boardSize * .19, y: boardSize * .21 };
+    const distance = part => Math.hypot(part.x - preferred.x, part.y - preferred.y);
+    const desk = desks.reduce((nearest, part) => distance(part) < distance(nearest) ? part : nearest);
+    this.frameWorkspaces(this.plan.fromBoard(desk), this.width < 620 ? 2.25 : 2.65);
+  }
+
+  frameWorkspaces(point, boardPixels) {
+    if (!this.width || !this.height) {
+      this.pendingView = { point, boardPixels };
+      this.requestDraw();
+      return;
+    }
     const frame = this.plan.frame;
-    const zoom = Math.max(1.65, Math.min(4.1, 3.4 * boardSize / (this.fitScale * frame.height)));
+    const zoom = Math.max(1, Math.min(this.maxZoom, boardPixels * boardSize / (this.fitScale * frame.height)));
     const scale = this.fitScale * zoom;
     const keepFloorVisible = (coordinate, start, size, visible) => {
-      const margin = Math.min(size / 2, visible / 2);
+      const margin = Math.min(size / 2, visible * .36);
       return Math.max(start + margin, Math.min(start + size - margin, coordinate));
     };
     this.moveTo({
@@ -320,7 +369,11 @@ class MapView {
       if (event.type === "pointerup" && !this.moved) {
         const end = this.screenPoint(event);
         const point = this.toFloor(end);
-        if (event.pointerType !== "touch") this.pick(point, event.pointerType);
+        if (event.pointerType !== "touch") {
+          const numbered = this.numberAt(point);
+          if (numbered) this.selectMarker(numbered.id);
+          else this.pick(point, event.pointerType);
+        }
         else if (touchStart && Math.hypot(end.x - this.downPoint.x, end.y - this.downPoint.y) <= 10) {
           this.pickTouchTap(touchStart, point);
         }
@@ -354,6 +407,10 @@ class MapView {
 
   setMarkers(seats, activeId, draft, select) {
     this.selectMarker = select;
+    this.activePoint = draft ?? seats.find(seat => seat.id === activeId);
+    // Older registrations may only store the chair's floor coordinate.
+    this.activeSpotId = this.activePoint?.spotId ?? (this.activePoint?.id && !this.activePoint.removal ?
+      claimedSpotId(this.activePoint, this.seatPoints) : null);
     const points = seats.filter(seat => seat.id !== draft?.id).map(seat => ({ ...seat, active: seat.id === activeId }));
     if (draft) points.push({ ...draft, id: "draft", draft: true, code: draft.label ?? `${draft.zone} 위치 선택` });
     const remaining = new Set(this.markers.keys());
@@ -402,7 +459,7 @@ class MapView {
     const radiusX = radius / this.plan.horizontalScale;
     ctx.save();
     ctx.fillStyle = "#fff";
-    ctx.strokeStyle = "#126358";
+    ctx.strokeStyle = "#576b8c";
     ctx.lineWidth = 1.6 / scale;
     for (const spot of this.seatTargets) {
       ctx.beginPath();
@@ -420,8 +477,8 @@ class MapView {
     const w = Math.abs(end.x - start.x), h = Math.abs(end.y - start.y);
     ctx.save();
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.fillStyle = "#12635820";
-    ctx.strokeStyle = "#126358";
+    ctx.fillStyle = "#284ee820";
+    ctx.strokeStyle = planInk.edit;
     ctx.lineWidth = 1.5;
     ctx.setLineDash([5, 3]);
     ctx.fillRect(x, y, w, h);
@@ -499,11 +556,11 @@ class MapView {
     for (const { seam } of this.availableEdges) {
       if (seam !== this.seam) line(seam);
     }
-    stroke("#007568", 3);
+    stroke(planInk.guide, 3);
     if (this.seam) {
       ctx.beginPath();
       line(this.seam);
-      stroke("#174fc5", 4);
+      stroke(planInk.joined, 4);
       for (const p of this.seam) {
         ctx.beginPath();
         ctx.arc(left + p.x * sx, top + p.y * sy, 2.75, 0, Math.PI * 2);
@@ -516,40 +573,104 @@ class MapView {
     ctx.restore();
   }
 
+  drawMiniMap(ratio) {
+    const mini = this.miniMap;
+    if (!mini || !mini.clientWidth || !mini.clientHeight) return;
+    const w = Math.round(mini.clientWidth * ratio), h = Math.round(mini.clientHeight * ratio);
+    if (mini.width !== w) mini.width = w;
+    if (mini.height !== h) mini.height = h;
+    const pixels = Math.min(w - 8 * ratio, h - 6 * ratio) / boardSize;
+    if (pixels <= 0) return;
+    const dx = (w - boardSize * pixels) / 2, dy = (h - boardSize * pixels) / 2;
+    const parts = this.parts ?? this.plan.objects;
+    let base = this.miniBase;
+    if (!base || base.parts !== parts || base.image.width !== w || base.image.height !== h) {
+      const image = document.createElement("canvas");
+      image.width = w;
+      image.height = h;
+      const ctx = image.getContext("2d");
+      ctx.fillStyle = "#edf0f6";
+      ctx.fillRect(0, 0, w, h);
+      ctx.setTransform(pixels, 0, 0, pixels, dx, dy);
+      ctx.fillStyle = planInk.floor;
+      ctx.fillRect(boardInset, boardInset, boardSize - 2 * boardInset, boardSize - 2 * boardInset);
+      for (const part of parts) {
+        if (!["wall", "room", "opening", "desk"].includes(part.kind)) continue;
+        ctx.save();
+        ctx.translate(part.x, part.y);
+        ctx.rotate(part.rotation * Math.PI / 180);
+        if (Object.hasOwn(deskProfiles, part.shape)) {
+          useProfileFrame(ctx, profileFrame(part));
+          outlineWorktop(ctx, part.shape);
+        } else {
+          partPath(ctx, part);
+        }
+        ctx.fillStyle = part.kind === "desk" ? "#acbbcf" : "#ccd5e1";
+        ctx.fill();
+        ctx.restore();
+      }
+      this.miniBase = base = { parts, image };
+    }
+    const ctx = mini.getContext("2d");
+    ctx.resetTransform();
+    ctx.drawImage(base.image, 0, 0);
+    ctx.setTransform(pixels, 0, 0, pixels, dx, dy);
+    const start = this.plan.toBoard(this.toFloor({ x: 0, y: 0 }));
+    const end = this.plan.toBoard(this.toFloor({ x: this.width, y: this.height }));
+    const clamp = v => Math.max(0, Math.min(boardSize, v));
+    ctx.beginPath();
+    ctx.rect(clamp(start.x), clamp(start.y), clamp(end.x) - clamp(start.x), clamp(end.y) - clamp(start.y));
+    paintPart(ctx, "#284ee812", "#7d96da", .7 * ratio / pixels);
+    const anchor = this.rotationPart ?? (this.activePoint && this.plan.toBoard(this.activePoint));
+    if (anchor) {
+      ctx.beginPath();
+      ctx.arc(anchor.x, anchor.y, 3.25 * ratio / pixels, 0, 2 * Math.PI);
+      paintPart(ctx, planInk.edit, "#fff", ratio / pixels);
+    }
+  }
+
   draw() {
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const width = this.width;
     const height = this.height;
     if (!width || !height) return;
+    if (this.pendingView) this.frameWorkspaces(this.pendingView.point, this.pendingView.boardPixels);
     const pixelWidth = Math.round(width * ratio);
     const pixelHeight = Math.round(height * ratio);
     if (this.canvas.width !== pixelWidth) this.canvas.width = pixelWidth;
     if (this.canvas.height !== pixelHeight) this.canvas.height = pixelHeight;
     const { ctx, scale, scaleX } = this;
     ctx.resetTransform();
-    ctx.clearRect(0, 0, pixelWidth, pixelHeight);
+    ctx.fillStyle = planInk.outside;
+    ctx.fillRect(0, 0, pixelWidth, pixelHeight);
     ctx.save();
     ctx.setTransform(scaleX * ratio, 0, 0, scale * ratio,
       (width / 2 - this.center.x * scaleX) * ratio, (height / 2 - this.center.y * scale) * ratio);
     const labels = this.boardScale >= 1.7 ? this.seatLabels ?? [] : [];
     const reserved = [];
-    for (const { node, point, label } of this.markers.values()) {
-      this.position(node, point);
-      if (!labels.length || node.hidden || label.hidden) continue;
-      const p = this.plan.toBoard(point), dot = node.getBoundingClientRect(), tag = label.getBoundingClientRect();
-      const boardScaleX = scaleX * this.plan.frame.width / boardSize;
+    for (const { node, point } of this.markers.values()) this.position(node, point);
+    const boardScaleX = scaleX * this.plan.frame.width / boardSize;
+    for (const { node, point, label } of labels.length ? this.markers.values() : []) {
+      if (node.hidden) continue;
+      const p = this.plan.toBoard(point), dot = node.getBoundingClientRect();
       reserved.push({ ...p, w: dot.width / boardScaleX, h: dot.height / this.boardScale });
+      if (label.hidden) continue;
+      const tag = label.getBoundingClientRect();
       reserved.push({ x: p.x + (tag.left + tag.width / 2 - dot.left - dot.width / 2) / boardScaleX,
         y: p.y + (tag.top + tag.height / 2 - dot.top - dot.height / 2) / this.boardScale,
         w: (tag.width + 4) / boardScaleX, h: (tag.height + 4) / this.boardScale });
     }
-    this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview, labels, reserved);
+    const topLeft = this.plan.toBoard(this.toFloor({ x: 0, y: 0 }));
+    const bottomRight = this.plan.toBoard(this.toFloor({ x: width, y: height }));
+    const viewport = { left: topLeft.x, top: topLeft.y, right: bottomRight.x, bottom: bottomRight.y };
+    this.numberLabels = this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview,
+      labels, reserved, this.activeSpotId, this.boardScale, viewport);
     if (this.seam && !this.availableEdges) {
       const [a, b] = this.seam.map(point => this.plan.fromBoard(point));
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = "#137865";
+      ctx.strokeStyle = planInk.joined;
       ctx.lineWidth = 3 / scale;
       ctx.stroke();
     }
@@ -570,5 +691,6 @@ class MapView {
       const { x, y, width } = this.landmarkArea.bounds;
       this.position(this.areaLabel, { x: x + width / 2, y });
     }
+    this.drawMiniMap(ratio);
   }
 }

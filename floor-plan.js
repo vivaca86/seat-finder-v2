@@ -262,8 +262,8 @@ const floorPlan = (() => {
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(x, y, width, height, 26);
-    paintPart(ctx, "#3cb09548", "#fff", 13);
-    paintPart(ctx, null, "#287d6d", 7);
+    paintPart(ctx, "#486dff38", "#fff", 13);
+    paintPart(ctx, null, planInk.edit, 7);
     ctx.restore();
   }
 

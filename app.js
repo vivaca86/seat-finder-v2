@@ -2,7 +2,7 @@ const floors = new Map([
   ["4", { plan: floorPlan, spots: seatSpots, zones: ["4N", "4S"] }],
   ...Object.entries(additionalSeatCoordinates).map(([number, coordinates]) => additionalFloor(number, coordinates))
 ]);
-const initialFloor = floors.keys().next().value;
+const initialFloor = "6";
 const seatPrefix = /^([1-9]\d*)[ -]*([NS])/;
 const codeOrder = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });
 const byId = id => document.getElementById(id);
@@ -319,7 +319,7 @@ function setFloorMenu(open) {
 function renderFloorPicker() {
   const label = `${state.floor}층`;
   const coverage = floors.get(state.floor).plan.coverageNote;
-  ui.floorToggle.textContent = `${label} 도면`;
+  (ui.floorToggle.querySelector("[data-floor-label]") ?? ui.floorToggle).textContent = label;
   ui.mapCoverage.textContent = coverage ?? "";
   ui.mapCoverage.hidden = !coverage;
   ui.floorPicker.hidden = Boolean(state.spotEdit);
@@ -390,10 +390,11 @@ function renderFind() {
   const area = seat ? legacyArea(seat.areaId) : null;
   const floor = requestedFloor(state.query);
   const hasFloorPlan = floor === state.floor;
-  ui.mapPanel.hidden = !seat && !hasFloorPlan;
+  ui.mapPanel.hidden = false;
   ui.mapSeatCode.hidden = !seat;
   ui.mapSeatCode.textContent = seat?.code ?? "";
   ui.findPanel.hidden = ui.searchMessage.hidden && (seat ? !area : !state.query || hasFloorPlan);
+  renderSeatInspector();
   if (seat) {
     ui.result.replaceChildren();
     if (area) ui.result.append(element("p", "result-landmark", `${area.label} · ${area.landmark}`));
@@ -427,7 +428,7 @@ function presentQuery(query) {
   state.selectedId = null;
   renderFind();
   renderPins();
-  if (fitFloor) mapView.fit();
+  if (fitFloor) mapView.showFloorWorkspaces();
 }
 
 function hasActiveEditorTool() {
@@ -464,6 +465,7 @@ function renderRegister() {
   renderBatchEntry();
   renderPhotoReview();
   renderFloorUndo();
+  if (state.mode === "register") renderSeatInspector();
   ui.registerForm.hidden = !draft || confirming;
   ui.confirm.hidden = !confirming;
   if (!draft) return;
@@ -496,7 +498,7 @@ function renderPins() {
   const area = legacyArea(searching ? selected?.areaId : state.draft?.areaId);
   ui.landmarkLegend.hidden = !area;
   mapView.setLandmarkArea(area);
-  const visibleSeats = searching ? (selected ? [selected] : []) : layout.seats;
+  const visibleSeats = layout.seats;
   const pointSeats = visibleSeats.filter(seat => !seat.areaId)
     .map(seat => placement?.seats.has(seat.id) ? { ...seat, ...placement.seats.get(seat.id) } : seat);
   const pointDraft = state.draft?.areaId ? null : state.draft;
@@ -519,7 +521,8 @@ function renderPins() {
   const preview = state.spotEdit?.point;
   const label = removing ? "삭제 위치" : "추가 위치";
   const markerDraft = preview ? { ...preview, removal: removing, label: `${preview.zone} ${label}` } : pointDraft;
-  mapView.setMarkers(pointSeats, state.selectedId, markerDraft, id => {
+  const activeId = editing ? selectedLayoutRegistration(floorSpots)?.id : state.selectedId;
+  mapView.setMarkers(pointSeats, activeId, markerDraft, id => {
     if (state.photoEdit) {
       const position = visibleSeats.find(seat => seat.id === id);
       if (position) pickPhotoPoint(position);
@@ -545,6 +548,7 @@ function renderPins() {
 function changeMode(mode) {
   if (state.busy || state.mode === mode) return;
   const registering = mode === "register";
+  const previousSeat = inspectorSelection().seat;
   state.mode = mode;
   state.draft = null;
   state.spotEdit = null;
@@ -552,7 +556,7 @@ function changeMode(mode) {
   state.batch = null;
   state.photoEdit = null;
   state.confirming = false;
-  state.selectedId = null;
+  state.selectedId = previousSeat?.id ?? null;
   state.query = "";
   document.body.dataset.mode = mode;
   const actionLabel = registering ? "자리 찾기" : "좌석 편집";
@@ -563,9 +567,9 @@ function changeMode(mode) {
   ui.searchForm.hidden = registering;
   ui.registerPageTitle.hidden = !registering;
   ui.registeredPanel.hidden = !registering;
-  ui.mapPanel.hidden = !registering;
+  ui.mapPanel.hidden = false;
   ui.mapFooter.hidden = !registering;
-  ui.search.value = "";
+  ui.search.value = registering ? "" : previousSeat?.code ?? "";
   showMessage(ui.searchMessage, "");
   showMessage(ui.registerMessage, "");
   showMessage(ui.spotMessage, "");
@@ -576,8 +580,9 @@ function changeMode(mode) {
   renderRegistered();
   renderPins();
   renderSeatSync();
-  if (registering) mapView.fit();
-  (registering ? ui.canvas : ui.search).focus({ preventScroll: true });
+  if (previousSeat && !previousSeat.areaId) mapView.showSearchSeat(previousSeat);
+  else mapView.showFloorWorkspaces();
+  (registering || smallScreen.matches ? ui.canvas : ui.search).focus({ preventScroll: true });
 }
 
 function focusArea(area) {
@@ -588,13 +593,17 @@ function focusArea(area) {
 function locateSeat(seat, fillInput = true) {
   const shouldFit = state.selectedId !== seat.id || ui.mapPanel.hidden;
   state.selectedId = seat.id;
+  if (state.floor === initialFloor) {
+    try { sessionStorage.setItem(recentSeatKey, seat.id); } catch { /* Storage may be disabled. */ }
+  }
   if (fillInput) ui.search.value = seat.code;
   showMessage(ui.searchMessage, "");
   ui.search.removeAttribute("aria-invalid");
   renderFind();
   renderPins();
   if (shouldFit) {
-    if (smallScreen.matches || seat.areaId) mapView.fit();
+    const area = legacyArea(seat.areaId);
+    if (area) focusArea(area);
     else mapView.showSearchSeat(seat);
   }
 }
@@ -628,7 +637,18 @@ function selectDraft(location, value, pointerType) {
 }
 
 function pickSeatLocation(point, pointerType) {
-  if (state.mode !== "register" || !seatSync.canEdit || state.busy || state.confirming) return;
+  if (state.mode === "find") {
+    const hit = mapView.touchSeatAt(point);
+    let seat = hit && state.seats.find(entry => entry.id === hit.point.id);
+    if (!seat) {
+      const desk = layoutPartAt(activeFloorParts(), mapView.plan.toBoard(point), 0);
+      const points = desk?.spotId && allSeatSpots();
+      if (points) seat = state.seats.find(entry => claimedSpotId(entry, points) === desk.spotId);
+    }
+    if (seat) locateSeat(seat);
+    return;
+  }
+  if (!seatSync.canEdit || state.busy || state.confirming) return;
   if (state.photoEdit) {
     pickPhotoPoint(point);
     return;
@@ -882,6 +902,13 @@ function updateSearchInput() {
 }
 ui.search.addEventListener("input", updateSearchInput);
 ui.search.addEventListener("compositionend", updateSearchInput);
+document.addEventListener("keydown", event => {
+  if (event.key !== "/" || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey ||
+      event.isComposing || state.mode !== "find" || document.querySelector("dialog[open]") ||
+      event.target.isContentEditable || event.target.closest?.("input, textarea, select")) return;
+  event.preventDefault();
+  ui.search.focus();
+});
 ui.searchForm.addEventListener("submit", event => {
   event.preventDefault();
   const query = codeKey(ui.search.value);
@@ -1045,7 +1072,13 @@ ui.deleteSeat.addEventListener("click", async () => {
 
 ui.zoomIn.addEventListener("click", () => mapView.zoomAt(1.4));
 ui.zoomOut.addEventListener("click", () => mapView.zoomAt(1 / 1.4));
-ui.reset.addEventListener("click", () => mapView.fit());
+ui.reset.addEventListener("click", () => {
+  const seat = state.mode === "find" && state.seats.find(entry => entry.id === state.selectedId);
+  const area = seat && legacyArea(seat.areaId);
+  if (area) focusArea(area);
+  else if (seat) mapView.showSearchSeat(seat);
+  else mapView.fit();
+});
 
 function renderUpdatedSeatData() {
   refreshSeatData();
@@ -1077,10 +1110,12 @@ function renderUpdatedSeatData() {
   renderRegister();
   renderRegistered();
   renderPins();
+  restoreLaunchSelection();
 }
 
 refreshSeatData();
 buildFloorOptions();
+bindSeatInspector();
 bindLayoutEditor();
 bindBatchEntry();
 bindPhotoReview();
@@ -1088,4 +1123,5 @@ renderFind();
 renderRegister();
 renderRegistered();
 renderPins();
+mapView.showFloorWorkspaces();
 startSeatSync();

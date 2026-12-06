@@ -18,11 +18,11 @@ const floorKinds = {
 };
 
 const planInk = {
-  wall: "#728785", light: "#a0b1ae", room: "#edf2f0", opening: "#e8efee",
-  cross: "#c5d3d0", surface: "#dce5e2", edge: "#869d97", seat: "#f7faf8",
-  desk: "#e4ece9", deskEdge: "#92a7a0", seam: "#b0c1bb", text: "#425d56",
-  worktop: "#f4f6f3", partition: "#7f908c", planterBench: "#e6dcd2", planterBed: "#d5e2d5",
-  edit: "#146758"
+  outside: "#e6eaf1", floor: "#f9fafc", wall: "#8795ab", light: "#b1bdce", room: "#edf0f5",
+  opening: "#e6eaf1", cross: "#cdd6e3", surface: "#e2e8f1", edge: "#94a4bb", seat: "#c7d3e3",
+  desk: "#dce3ee", deskEdge: "#8798b1", seam: "#a9b5c7", text: "#47576f",
+  worktop: "#dce3ee", partition: "#8597b3", planterBench: "#e0e6ef", planterBed: "#cbd5e3",
+  edit: "#284ee8", guide: "#3868ff", joined: "#172e98"
 };
 
 function floorPart(kind, x, y, width, height, extra = {}) {
@@ -142,7 +142,7 @@ function paintPlanterBench(ctx, object) {
   paintPart(ctx, planInk.planterBed, planInk.deskEdge, .85);
 }
 
-function paintFloorPart(ctx, object) {
+function paintFloorPart(ctx, object, selected = false, boardScale = 1) {
   const { kind, x, y, width: w, height: h, rotation, label, shape } = object;
   const halfW = w / 2, halfH = h / 2;
   ctx.save();
@@ -152,7 +152,7 @@ function paintFloorPart(ctx, object) {
   ctx.lineCap = "round";
 
   if (Object.hasOwn(deskProfiles, shape)) {
-    paintJoinedWorktop(ctx, object);
+    paintJoinedWorktop(ctx, object, selected);
     ctx.restore();
     return;
   }
@@ -160,26 +160,34 @@ function paintFloorPart(ctx, object) {
     case "wall":
       partPath(ctx, object, Math.min(1, h / 2));
       paintPart(ctx, object.light ? planInk.light : planInk.wall);
+      if (w > 35 && h <= 2.5 && !object.light) {
+        partLines(ctx, [[[-halfW, 0], [halfW, 0]]], "#d6dee9", .35);
+      }
       break;
     case "opening":
       partPath(ctx, object);
-      paintPart(ctx, planInk.opening, planInk.wall, 1.8);
+      paintPart(ctx, planInk.opening, planInk.light, .9);
       ctx.save();
       ctx.clip();
-      partLines(ctx, [[[-halfW, -halfH], [halfW, halfH]], [[-halfW, halfH], [halfW, -halfH]]], planInk.cross, 1.05);
+      ctx.beginPath();
+      for (let x = -halfW - h; x < halfW; x += 5) {
+        ctx.moveTo(x, -halfH);
+        ctx.lineTo(x + h, halfH);
+      }
+      paintPart(ctx, null, planInk.cross, .32);
       ctx.restore();
       break;
     case "room":
       partPath(ctx, object, 3.5);
-      paintPart(ctx, object.light ? "#f5f8f6" : planInk.room, object.light ? planInk.light : planInk.wall, object.light ? 1 : 1.6);
+      paintPart(ctx, object.light ? "#f3f5f9" : planInk.room, object.light ? planInk.light : planInk.wall, object.light ? .48 : .75);
       break;
     case "desk":
       partPath(ctx, object, Math.min(4.8, h / 2));
       if (shape === "curved-workstation") {
-        paintPart(ctx, planInk.worktop, planInk.deskEdge, .95);
+        paintPart(ctx, selected ? planInk.edit : planInk.worktop, planInk.deskEdge, .55);
         partLines(ctx, [[[-w * .45, -halfH], [w * .45, -halfH]]], planInk.partition, Math.min(1.37, h * .19));
       } else {
-        paintPart(ctx, planInk.desk, planInk.deskEdge, 1.45);
+        paintPart(ctx, selected ? planInk.edit : planInk.desk, planInk.deskEdge, .65);
         partLines(ctx, [[[-halfW + Math.min(3, w / 4), 0], [halfW - Math.min(3, w / 4), 0]]], planInk.seam);
       }
       break;
@@ -191,7 +199,7 @@ function paintFloorPart(ctx, object) {
         break;
       }
       partPath(ctx, object, kind === "table" ? 3 : 2);
-      paintPart(ctx, planInk.surface, planInk.edge, 1.05);
+      paintPart(ctx, planInk.surface, planInk.edge, .65);
       if (kind === "sofa") partLines(ctx, [[[-halfW + 2, -h * .22], [halfW - 2, -h * .22]]], planInk.edge);
       if (kind === "cabinet") {
         const dividers = Math.min(12, Math.max(1, Math.round(w / 8) - 1));
@@ -204,11 +212,12 @@ function paintFloorPart(ctx, object) {
     case "seat":
     case "chair":
       partPath(ctx, object, 1.3);
-      paintPart(ctx, planInk.seat, planInk.edge, .85);
+      paintPart(ctx, selected ? planInk.edit : planInk.seat, planInk.edge, .45);
+      if (kind === "chair") partLines(ctx, [[[-w * .28, h * .28], [w * .28, h * .28]]], planInk.deskEdge, .4);
       break;
     case "pillar":
       partPath(ctx, { ...object, shape: "oval" });
-      paintPart(ctx, planInk.room, planInk.wall, 1.1);
+      paintPart(ctx, "#c5cedb", planInk.wall, .6);
       ctx.fillStyle = planInk.light;
       ctx.fillRect(-w * .15, -h * .15, w * .3, h * .3);
       break;
@@ -250,7 +259,8 @@ function paintFloorPart(ctx, object) {
 
   if (label) {
     ctx.fillStyle = planInk.text;
-    ctx.font = `600 ${Math.min(15, h * .3, Math.max(8, w / (label.length * .82)))}px "Malgun Gothic", sans-serif`;
+    const size = Math.min(15, 17 / boardScale, h * .3, Math.max(8, w / (label.length * .82)));
+    ctx.font = `600 ${size}px "Malgun Gothic", sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(label, 0, (object.labelOffset ?? 0) * h, Math.max(1, w - 2));
@@ -308,7 +318,7 @@ function outlinePart(ctx, part, draft) {
     ctx.restore();
     ctx.lineJoin = "round";
     ctx.lineWidth = .75;
-    ctx.fillStyle = "#1575641c";
+    ctx.fillStyle = "#284ee815";
     ctx.fill();
     ctx.stroke();
   } else if (part.kind === "seat") {
@@ -357,39 +367,48 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
     return floorPart("seat", x, y, ...floorKinds.seat.size);
   }
 
-  function draw(ctx, seatPoints, parts = objects, selection = [], preview = [], seatLabels = [], reserved = []) {
+  function draw(ctx, seatPoints, parts = objects, selection = [], preview = [], seatLabels = [], reserved = [], activeSpotId, boardScale = 1, viewport) {
     ctx.save();
     ctx.translate(frame.x, frame.y);
     ctx.scale(unitX, unitY);
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = planInk.floor;
     ctx.fillRect(boardInset, boardInset, boardSize - boardInset * 2, boardSize - boardInset * 2);
-    ctx.strokeStyle = "#e1e8e4";
+    ctx.strokeStyle = "#d2dbe7";
     ctx.lineWidth = .9;
     ctx.strokeRect(boardInset, boardInset, boardSize - boardInset * 2, boardSize - boardInset * 2);
     ctx.beginPath();
     ctx.rect(0, 0, boardSize, boardSize);
     ctx.clip();
     const ordered = [...parts].sort((a, b) => floorKinds[a.kind].layer - floorKinds[b.kind].layer);
+    const selectedDesks = new Set(selection.filter(part => part.kind === "desk").map(part => part.id));
     const desks = new Map();
+    const visible = (p, margin) => !viewport || (p.x + margin >= viewport.left && p.x - margin <= viewport.right &&
+      p.y + margin >= viewport.top && p.y - margin <= viewport.bottom);
     for (const object of ordered) {
-      paintFloorPart(ctx, object);
       if (object.shape === "joined-workstation" && object.spotId) desks.set(object.spotId, object);
+      if (!visible(object, (object.width + object.height) / 2 + 1)) continue;
+      const active = selectedDesks.has(object.id) || Boolean(object.spotId && object.spotId === activeSpotId);
+      paintFloorPart(ctx, object, active, boardScale);
     }
     for (const spot of seatPoints) {
       const seat = seatPart(spot), desk = desks.get(spot.id);
-      if (desk) paintWorkstationChair(ctx, seat, desk);
-      else paintFloorPart(ctx, seat);
+      if (!visible(seat, desk ? Math.max(desk.width, desk.height) : 5)) continue;
+      const active = spot.id === activeSpotId || (desk && selectedDesks.has(desk.id));
+      if (desk) paintWorkstationChair(ctx, seat, desk, active);
+      else paintFloorPart(ctx, seat, active);
     }
-    if (seatLabels.length) paintWorkstationNumbers(ctx, seatLabels, desks, toBoard, reserved);
+    const labels = seatLabels.filter(seat => visible(toBoard(seat), 60 / boardScale));
+    const numbers = labels.length ? paintWorkstationNumbers(ctx, labels, desks, toBoard, reserved, boardScale) : [];
     for (const object of selection) outlinePart(ctx, object, false);
     if (preview.length) {
       ctx.save();
       ctx.globalAlpha = .76;
-      for (const object of preview) paintFloorPart(ctx, object);
+      for (const object of preview) paintFloorPart(ctx, object, false, boardScale);
       ctx.restore();
       for (const object of preview) outlinePart(ctx, object, true);
     }
     ctx.restore();
+    return numbers;
   }
 
   return { frame, horizontalScale, objects, coverageNote, ...extras, toBoard, fromBoard, floorZone, seatPart, draw };

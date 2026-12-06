@@ -59,18 +59,19 @@ function outlineWorktop(ctx, shape) {
   ctx.closePath();
 }
 
-function paintJoinedWorktop(ctx, part) {
+function paintJoinedWorktop(ctx, part, selected) {
   const frame = profileFrame(part);
   const desk = part.shape === "joined-workstation";
   ctx.save();
   useProfileFrame(ctx, frame);
   outlineWorktop(ctx, part.shape);
-  paintPart(ctx, desk ? (part.highlight ? "#c7e1d1" : "#e5efe6") : "#e9dec4",
-    desk ? "#698374" : "#9f9171", part.shape === "worktop-end" ? .14 / Math.max(frame.sx, frame.sy) : .015);
+  const fill = selected ? planInk.edit : desk ? (part.highlight ? "#cbd7ed" : planInk.desk) : "#cbd4e2";
+  paintPart(ctx, fill, selected ? planInk.joined : planInk.deskEdge,
+    part.shape === "worktop-end" ? .14 / Math.max(frame.sx, frame.sy) : .021);
   if (desk) {
     const panels = [worktopA, worktopB].map(([x, y]) => [[x * .03, y * .03], [x * .97, y * .97]]);
-    partLines(ctx, panels, "#63796c", .042);
-    partLines(ctx, panels, "#a2b1a3", .021);
+    partLines(ctx, panels, selected ? "#213cb8" : "#8194af", .042);
+    partLines(ctx, panels, selected ? "#6888ff" : "#adbbcf", .019);
     if (part.monitorPose) {
       const [x, y, degrees] = part.monitorPose;
       ctx.translate(x, y);
@@ -81,22 +82,22 @@ function paintJoinedWorktop(ctx, part) {
       ctx.lineTo(.22, .012);
       ctx.quadraticCurveTo(0, .039, -.22, .012);
       ctx.closePath();
-      paintPart(ctx, "#586e61", "#506657", .007);
-      partLines(ctx, [[[-.08, -.06], [.08, -.06]], [[0, -.05], [0, -.01]]], "#879b8d", .018);
+      paintPart(ctx, selected ? "#fff" : "#657791", selected ? "#edf1ff" : "#536680", .007);
+      partLines(ctx, [[[-.08, -.06], [.08, -.06]], [[0, -.05], [0, -.01]]], selected ? "#c6d4ff" : "#8a9ab0", .018);
       ctx.beginPath();
       ctx.roundRect(-.13, .126, .26, .08, .018);
-      paintPart(ctx, "#dce6dd", "#8fa293", .008);
-      partLines(ctx, [[[-.09, .155], [.08, .155]], [[-.08, .179], [.05, .179]]], "#a4b5a7", .007);
+      paintPart(ctx, selected ? "#b8c7ff" : "#e9edf5", selected ? "#d7e1ff" : "#9aaac0", .008);
+      partLines(ctx, [[[-.09, .155], [.08, .155]], [[-.08, .179], [.05, .179]]], selected ? "#91a8fa" : "#afbccf", .007);
     }
   } else if (part.shape === "rounded-worktop-return") {
-    partLines(ctx, [[[-.13, .07], [-.19, -.49]], [[.13, .07], [.19, -.49]]], "#b09f80", .01);
+    partLines(ctx, [[[-.13, .07], [-.19, -.49]], [[.13, .07], [.19, -.49]]], planInk.seam, .01);
   } else {
-    partLines(ctx, [[[0, -.5], [0, .5]]], "#ae9d80", .11 / Math.max(frame.sx, frame.sy));
+    partLines(ctx, [[[0, -.5], [0, .5]]], planInk.partition, .11 / Math.max(frame.sx, frame.sy));
   }
   ctx.restore();
 }
 
-function paintWorkstationChair(ctx, spot, part) {
+function paintWorkstationChair(ctx, spot, part, selected) {
   ctx.save();
   ctx.translate(spot.x, spot.y);
   ctx.rotate(part.rotation * Math.PI / 180);
@@ -104,7 +105,7 @@ function paintWorkstationChair(ctx, spot, part) {
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   partLines(ctx, [[[0, 0], [0, -.21]], [[0, 0], [-.21, -.06]], [[0, 0], [.21, -.06]],
-    [[0, 0], [-.14, .2]], [[0, 0], [.14, .2]]], "#879e8e", .018);
+    [[0, 0], [-.14, .2]], [[0, 0], [.14, .2]]], selected ? "#718bee" : "#8da0b9", .018);
   ctx.beginPath();
   ctx.moveTo(-.15, -.15);
   ctx.quadraticCurveTo(0, -.20, .15, -.15);
@@ -113,16 +114,16 @@ function paintWorkstationChair(ctx, spot, part) {
   ctx.quadraticCurveTo(.15, .20, 0, .16);
   ctx.quadraticCurveTo(-.16, .19, -.17, .08);
   ctx.closePath();
-  paintPart(ctx, "#dce5dc", "#738b7b", .015);
-  partLines(ctx, [[[-.199, -.09], [-.199, .065]], [[.199, -.09], [.199, .065]]], "#839889", .025);
+  paintPart(ctx, selected ? "#3e63ff" : "#c1cde0", selected ? "#1e3fc7" : "#788ba6", .018);
+  partLines(ctx, [[[-.199, -.09], [-.199, .065]], [[.199, -.09], [.199, .065]]], selected ? "#7793ff" : "#879ab4", .025);
   ctx.beginPath();
   ctx.moveTo(-.17, .105);
   ctx.quadraticCurveTo(0, .185, .17, .105);
   ctx.lineTo(.16, .153);
   ctx.quadraticCurveTo(0, .222, -.16, .153);
   ctx.closePath();
-  paintPart(ctx, "#9caf9e", "#698270", .012);
-  partLines(ctx, [[[-.076, .225], [0, .238], [.076, .225]]], "#748d7c", .023);
+  paintPart(ctx, selected ? "#7994ff" : "#a4b4cb", selected ? "#2549cc" : "#768aa6", .012);
+  partLines(ctx, [[[-.076, .225], [0, .238], [.076, .225]]], selected ? "#476ade" : "#8598b2", .023);
   ctx.restore();
 }
 
@@ -140,26 +141,23 @@ function worktopContains(part, x, y, padding) {
   return inside ? nearest >= -padding : nearest <= padding;
 }
 
-function paintWorkstationNumbers(ctx, seats, desks, toBoard, reserved) {
-  const occupied = [...reserved], labels = [];
+function paintWorkstationNumbers(ctx, seats, desks, toBoard, reserved, boardScale) {
+  const occupied = [...reserved], labels = [], painted = [];
   for (const seat of seats) {
     const desk = desks.get(seat.spotId);
-    if (!desk) continue;
     const p = toBoard(seat);
     occupied.push({ x: p.x, y: p.y, w: 4.6, h: 4.6 });
     labels.push({ seat, desk, p });
   }
   ctx.save();
-  ctx.font = '700 3.6px "Segoe UI", "Malgun Gothic", sans-serif';
+  const pixel = 1 / boardScale;
+  ctx.font = `650 ${11 * pixel}px "Segoe UI", "Malgun Gothic", sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.lineJoin = "round";
-  ctx.lineWidth = .85;
-  ctx.strokeStyle = "#fffefa";
-  ctx.fillStyle = "#224a38";
   for (const { seat, desk, p } of labels) {
-    const w = ctx.measureText(seat.code).width + .6, h = 3.8;
-    const angle = Math.atan2(p.y - desk.y, p.x - desk.x);
+    const w = ctx.measureText(seat.code).width + 7 * pixel, h = 15 * pixel;
+    const angle = desk ? Math.atan2(p.y - desk.y, p.x - desk.x) : -Math.PI / 2;
     let best = null, leastOverlap = Infinity;
     for (const turn of [0, .52, -.52, 1.05, -1.05, 1.57, -1.57, Math.PI]) {
       const dx = Math.cos(angle + turn), dy = Math.sin(angle + turn);
@@ -177,9 +175,15 @@ function paintWorkstationNumbers(ctx, seats, desks, toBoard, reserved) {
       }
       if (overlap === 0) break;
     }
+    if (leastOverlap > w * h * .1) continue;
     occupied.push(best);
-    ctx.strokeText(seat.code, best.x, best.y);
+    painted.push({ ...best, seat });
+    ctx.beginPath();
+    ctx.roundRect(best.x - w / 2, best.y - h / 2, w, h, 3 * pixel);
+    paintPart(ctx, "#fbfcff", "#c2cedf", .85 * pixel);
+    ctx.fillStyle = "#344761";
     ctx.fillText(seat.code, best.x, best.y);
   }
   ctx.restore();
+  return painted;
 }
