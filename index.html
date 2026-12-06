@@ -7,7 +7,7 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=guide-controls-1">
+  <link rel="stylesheet" href="styles.css?v=seat-overview-1">
   <script defer src="workstations.js?v=end-worktops-1"></script>
   <script defer src="desk-placement.js?v=mobile-resume-1"></script>
   <script defer src="floor-objects.js?v=mobile-scope-1"></script>
@@ -91,9 +91,12 @@
           <button type="button" id="layout-toggle" aria-pressed="false" aria-controls="layout-toolbar">도면 편집</button>
         </div>
         <div class="sheet-heading">
-          <p class="seat-context"><span aria-hidden="true"></span><span id="app-seat-context">층별 도면</span></p>
           <div class="seat-identity">
-            <div class="seat-copy"><h2 id="app-seat-title">6층</h2><p class="seat-location"><svg class="app-icon" aria-hidden="true"><use href="#i-pin"></use></svg><span id="app-seat-location">좌석 지도</span></p></div>
+            <div class="seat-copy">
+              <p class="seat-context"><span aria-hidden="true"></span><span id="app-seat-context">층별 도면</span></p>
+              <h2 id="app-seat-title">6층</h2>
+              <p class="seat-location"><svg class="app-icon" aria-hidden="true"><use href="#i-pin"></use></svg><span id="app-seat-location">좌석 지도</span></p>
+            </div>
             <button id="app-overview" type="button" title="층 전체 보기" aria-label="층 전체 도면 보기"><canvas id="app-mini-map" width="156" height="124" aria-hidden="true"></canvas><svg class="app-icon" aria-hidden="true"><use href="#i-expand"></use></svg></button>
           </div>
         </div>
