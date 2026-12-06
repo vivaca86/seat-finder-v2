@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+
+const sources = ["workstations.js", "floor-objects.js", "floor-layouts.js", "floor-plan.js",
+  "assets/floor-chairs.js", "assets/floor-worktops.js", "map-view.js"].map(file =>
+  readFileSync(new URL(`../${file}`, import.meta.url), "utf8"));
+const { plans, MapView, floorViewMatrix, projectMapPoint, unprojectMapPoint, elevatorViewTurns } = runInNewContext(sources.join("\n") + `
+  ({ plans: [floorPlan, ...Object.entries(additionalSeatCoordinates).map(([f, chairs]) => additionalFloor(f, chairs)[1].plan)],
+    MapView, floorViewMatrix, projectMapPoint, unprojectMapPoint, elevatorViewTurns })`);
+const near = (a, b) => assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-8,
+  `${JSON.stringify(a)} differs from ${JSON.stringify(b)}`);
+
+test("all eight architectural plans place the main elevator hall at the bottom without changing floor coordinates", () => {
+  assert.equal(plans.length, 8);
+  for (const plan of plans) {
+    const hall = plan.objects.find(p => p.label === "엘리베이터 홀");
+    assert.ok(hall.x > 500);
+    assert.equal(plan.viewTurns, 1);
+    const board = floorViewMatrix(plan.viewTurns, 1, 1, { x: 310, y: 310 }, { x: 310, y: 310 });
+    const p = projectMapPoint(board, hall);
+    assert.ok(p.y > 500 && Math.abs(p.x - 310) < 20);
+    near(unprojectMapPoint(board, p), hall);
+  }
+  assert.equal(elevatorViewTurns([]), 1);
+  assert.equal(elevatorViewTurns([{ kind: "elevator", x: 310, y: 570 }]), 0);
+});
+
+test("quarter-turn transforms invert accurately for asymmetric floor coordinates", () => {
+  const seat = { x: 2841, y: 1330 };
+  for (const turns of [0, 1, 2, 3]) {
+    const m = floorViewMatrix(turns, .68, .83, { x: 1740, y: 1340 }, { x: 195, y: 312 });
+    near(unprojectMapPoint(m, projectMapPoint(m, seat)), seat);
+  }
+});
+
+test("a rotated floor fits in view, pans in screen direction and holds its pinch anchor", () => {
+  const v = Object.create(MapView.prototype);
+  Object.assign(v, { plan: plans[0], canvas: { clientWidth: 390, clientHeight: 604 },
+    minZoom: 1, maxZoom: 12, zoomChange() {}, requestDraw() {} });
+  v.fit();
+  for (const x of [0, 620]) for (const y of [0, 620]) {
+    const p = v.toScreen(v.plan.fromBoard({ x, y }));
+    assert.ok(p.x >= 0 && p.x <= v.width && p.y >= 0 && p.y <= v.height);
+  }
+  v.moveTo(v.center, 3);
+  const centerPoint = v.toScreen(v.center), stationary = { ...v.center };
+  v.pan(24, -15);
+  near(v.toScreen(stationary), { x: centerPoint.x + 24, y: centerPoint.y - 15 });
+  const anchor = { x: 114, y: 185 }, end = { x: 129, y: 194 };
+  const seatAtAnchor = v.toFloor(anchor);
+  v.zoomAt(1.4, anchor, end);
+  near(v.toScreen(seatAtAnchor), end);
+});

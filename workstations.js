@@ -141,27 +141,21 @@ function worktopContains(part, x, y, padding) {
   return inside ? nearest >= -padding : nearest <= padding;
 }
 
-function paintWorkstationNumbers(ctx, seats, desks, toBoard, reserved, boardScale) {
-  const occupied = [...reserved], labels = [], painted = [];
-  for (const seat of seats) {
-    const desk = desks.get(seat.spotId);
-    const p = toBoard(seat);
-    occupied.push({ x: p.x, y: p.y, w: 4.6, h: 4.6 });
-    labels.push({ seat, desk, p });
-  }
+function paintWorkstationNumbers(ctx, labels, reserved, boardScale) {
+  const occupied = [...reserved], painted = [];
+  for (const { p } of labels) occupied.push({ ...p, w: 4.6 * boardScale, h: 4.6 * boardScale });
   ctx.save();
-  const pixel = 1 / boardScale;
-  ctx.font = `650 ${11 * pixel}px "Segoe UI", "Malgun Gothic", sans-serif`;
+  ctx.font = '650 11px "Segoe UI", "Malgun Gothic", sans-serif';
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.lineJoin = "round";
   for (const { seat, desk, p } of labels) {
-    const w = ctx.measureText(seat.code).width + 7 * pixel, h = 15 * pixel;
+    const w = ctx.measureText(seat.code).width + 7, h = 15;
     const angle = desk ? Math.atan2(p.y - desk.y, p.x - desk.x) : -Math.PI / 2;
     let best = null, leastOverlap = Infinity;
     for (const turn of [0, .52, -.52, 1.05, -1.05, 1.57, -1.57, Math.PI]) {
       const dx = Math.cos(angle + turn), dy = Math.sin(angle + turn);
-      const distance = 3 + Math.min(w / (2 * Math.max(.01, Math.abs(dx))), h / (2 * Math.max(.01, Math.abs(dy))));
+      const distance = 3 * boardScale + Math.min(w / (2 * Math.max(.01, Math.abs(dx))), h / (2 * Math.max(.01, Math.abs(dy))));
       const x = p.x + dx * distance, y = p.y + dy * distance;
       let overlap = 0;
       for (const other of occupied) {
@@ -179,8 +173,8 @@ function paintWorkstationNumbers(ctx, seats, desks, toBoard, reserved, boardScal
     occupied.push(best);
     painted.push({ ...best, seat });
     ctx.beginPath();
-    ctx.roundRect(best.x - w / 2, best.y - h / 2, w, h, 3 * pixel);
-    paintPart(ctx, "#fbfcff", "#c2cedf", .85 * pixel);
+    ctx.roundRect(best.x - w / 2, best.y - h / 2, w, h, 3);
+    paintPart(ctx, "#fbfcff", "#c2cedf", .85);
     ctx.fillStyle = "#344761";
     ctx.fillText(seat.code, best.x, best.y);
   }

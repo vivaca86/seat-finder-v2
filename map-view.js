@@ -1,8 +1,35 @@
+// Exact quarter turns keep inverse hit tests on the same side of a shared desk edge.
+function turnMapVector(x, y, turns) {
+  switch ((turns % 4 + 4) % 4) {
+    case 1: return { x: -y, y: x };
+    case 2: return { x: -x, y: -y };
+    case 3: return { x: y, y: -x };
+    default: return { x, y };
+  }
+}
+
+function floorViewMatrix(turns, sx, sy, center, origin) {
+  const x = turnMapVector(sx, 0, turns), y = turnMapVector(0, sy, turns);
+  return { a: x.x, b: x.y, c: y.x, d: y.y,
+    e: origin.x - x.x * center.x - y.x * center.y, f: origin.y - x.y * center.x - y.y * center.y };
+}
+
+function projectMapPoint(m, p) {
+  return { x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f };
+}
+
+function unprojectMapPoint(m, p) {
+  const dx = p.x - m.e, dy = p.y - m.f, det = m.a * m.d - m.b * m.c;
+  return { x: (m.d * dx - m.c * dy) / det, y: (m.a * dy - m.b * dx) / det };
+}
+
 class MapView {
   constructor(stage, markerLayer, { plan, pick, selectRegion, zoomChange, beginPartDrag, hoverPart, ambiguousTouch }) {
     this.canvas = stage.querySelector("canvas");
     this.ctx = this.canvas.getContext("2d");
     this.areaLabel = stage.querySelector(".map-area-label");
+    this.northArrow = stage.querySelector(".map-north > span");
+    this.mapTools = stage.querySelector(".map-tools");
     this.miniMap = document.getElementById("app-mini-map");
     this.rotationHandle = stage.querySelector(".map-rotation-handle");
     this.markerLayer = markerLayer;
@@ -18,10 +45,13 @@ class MapView {
     this.zoomChange = zoomChange;
     this.pointers = new Map();
     this.plan = plan;
+    this.orientNorth();
     this.minZoom = 1;
     this.maxZoom = 12;
     this.fit();
-    new ResizeObserver(() => this.requestDraw()).observe(this.canvas);
+    const resize = new ResizeObserver(() => { this.fitMeasurement = null; this.requestDraw(); });
+    resize.observe(this.canvas);
+    if (this.mapTools) resize.observe(this.mapTools);
     this.bindControls();
   }
 
@@ -30,11 +60,29 @@ class MapView {
 
   scaleFor(bounds, padding) {
     const projectedWidth = bounds.width * this.plan.horizontalScale;
-    return Math.max(0.01, Math.min((this.width - padding) / projectedWidth, (this.height - padding) / bounds.height));
+    const sideways = this.plan.viewTurns % 2 === 1;
+    return Math.max(.01, Math.min((this.width - padding) / (sideways ? bounds.height : projectedWidth),
+      (this.height - padding) / (sideways ? projectedWidth : bounds.height)));
   }
 
   get fitScale() {
-    return this.scaleFor(this.plan.frame, this.width < 500 ? 24 : 44);
+    const width = this.width, height = this.height;
+    const known = this.fitMeasurement;
+    if (known?.plan === this.plan && known.width === width && known.height === height) return known.scale;
+    const frame = this.plan.frame;
+    let scale = this.scaleFor(frame, width < 500 ? 24 : 44);
+    if (width && height && this.mapTools?.offsetWidth) {
+      const canvas = this.canvas.getBoundingClientRect(), controls = this.mapTools.getBoundingClientRect();
+      const sideways = this.plan.viewTurns % 2 === 1;
+      const w = sideways ? frame.height : frame.width * this.plan.horizontalScale;
+      const h = sideways ? frame.width * this.plan.horizontalScale : frame.height;
+      // Keep the floor centered and use whichever gap beside or above the controls is larger.
+      const beside = 2 * (controls.left - canvas.left - width / 2 - 3) / w;
+      const above = 2 * (controls.top - canvas.top - height / 2 - 3) / h;
+      scale = Math.min(scale, Math.max(scale * .86, beside, above));
+    }
+    this.fitMeasurement = { plan: this.plan, width, height, scale };
+    return scale;
   }
 
   get scale() { return this.fitScale * this.zoom; }
@@ -87,16 +135,21 @@ class MapView {
 
   numberAt(point) {
     if (!this.numberLabels?.length) return null;
-    const p = this.plan.toBoard(point);
+    const p = this.toScreen(point);
     return this.numberLabels.find(label =>
       Math.abs(label.x - p.x) <= label.w / 2 && Math.abs(label.y - p.y) <= label.h / 2)?.seat;
   }
 
   setPlan(plan) {
     this.plan = plan;
+    this.orientNorth();
     this.numberLabels = [];
     this.parts = undefined;
     this.fit();
+  }
+
+  orientNorth() {
+    if (this.northArrow) this.northArrow.style.transform = `rotate(${this.plan.viewTurns * 90}deg)`;
   }
 
   setSeatLayout(points, targets, showTargets = true, labels = [], pickTouchSeats = true) {
@@ -178,15 +231,6 @@ class MapView {
     this.frameWorkspaces(point, this.width < 620 ? 2.8 : 3.4);
   }
 
-  showFloorWorkspaces() {
-    const desks = (this.parts ?? this.plan.objects).filter(part => part.kind === "desk");
-    if (!desks.length) { this.fit(); return; }
-    const preferred = { x: boardSize * .19, y: boardSize * .21 };
-    const distance = part => Math.hypot(part.x - preferred.x, part.y - preferred.y);
-    const desk = desks.reduce((nearest, part) => distance(part) < distance(nearest) ? part : nearest);
-    this.frameWorkspaces(this.plan.fromBoard(desk), this.width < 620 ? 2.25 : 2.65);
-  }
-
   frameWorkspaces(point, boardPixels) {
     if (!this.width || !this.height) {
       this.pendingView = { point, boardPixels };
@@ -200,9 +244,10 @@ class MapView {
       const margin = Math.min(size / 2, visible * .36);
       return Math.max(start + margin, Math.min(start + size - margin, coordinate));
     };
+    const sideways = this.plan.viewTurns % 2 === 1;
     this.moveTo({
-      x: keepFloorVisible(point.x, frame.x, frame.width, this.width / (scale * this.plan.horizontalScale)),
-      y: keepFloorVisible(point.y, frame.y, frame.height, this.height / scale)
+      x: keepFloorVisible(point.x, frame.x, frame.width, (sideways ? this.height : this.width) / (scale * this.plan.horizontalScale)),
+      y: keepFloorVisible(point.y, frame.y, frame.height, (sideways ? this.width : this.height) / scale)
     }, zoom);
   }
 
@@ -217,12 +262,20 @@ class MapView {
     this.requestDraw();
   }
 
-  toScreen({ x, y }) {
-    return { x: this.width / 2 + (x - this.center.x) * this.scaleX, y: this.height / 2 + (y - this.center.y) * this.scale };
+  screenProjection(scale = this.scale) {
+    return floorViewMatrix(this.plan.viewTurns, scale * this.plan.horizontalScale, scale, this.center,
+      { x: this.width / 2, y: this.height / 2 });
   }
 
-  toFloor({ x, y }) {
-    return { x: this.center.x + (x - this.width / 2) / this.scaleX, y: this.center.y + (y - this.height / 2) / this.scale };
+  toScreen(point) { return projectMapPoint(this.screenProjection(), point); }
+
+  toFloor(point) { return unprojectMapPoint(this.screenProjection(), point); }
+
+  visibleBoard() {
+    const a = this.plan.toBoard(this.toFloor({ x: 0, y: 0 }));
+    const b = this.plan.toBoard(this.toFloor({ x: this.width, y: this.height }));
+    return { left: Math.min(a.x, b.x), top: Math.min(a.y, b.y),
+      right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y) };
   }
 
   screenPoint(event) {
@@ -238,16 +291,16 @@ class MapView {
   }
 
   pan(dx, dy) {
-    this.moveTo({ x: this.center.x - dx / this.scaleX, y: this.center.y - dy / this.scale }, this.zoom);
+    this.moveTo(this.toFloor({ x: this.width / 2 - dx, y: this.height / 2 - dy }), this.zoom);
   }
 
   zoomAt(factor, anchor = { x: this.width / 2, y: this.height / 2 }, destination = anchor) {
     const target = this.toFloor(anchor);
     const zoom = Math.max(this.minZoom, Math.min(this.maxZoom, this.zoom * factor));
-    const scale = this.fitScale * zoom;
+    const destinationAtZoom = unprojectMapPoint(this.screenProjection(this.fitScale * zoom), destination);
     this.moveTo({
-      x: target.x - (destination.x - this.width / 2) / (scale * this.plan.horizontalScale),
-      y: target.y - (destination.y - this.height / 2) / scale
+      x: this.center.x + target.x - destinationAtZoom.x,
+      y: this.center.y + target.y - destinationAtZoom.y
     }, zoom);
   }
 
@@ -493,11 +546,14 @@ class MapView {
     rotationHandle.hidden = center.x < 0 || center.x > width || center.y < 0 || center.y > height;
     if (rotationHandle.hidden) return;
     const angle = rotationPart.rotation * Math.PI / 180;
+    const direction = turnMapVector(Math.sin(angle) * this.scaleX * this.plan.frame.width / boardSize,
+      -Math.cos(angle) * this.boardScale, this.plan.viewTurns);
+    const length = Math.hypot(direction.x, direction.y);
     const reach = Math.max(44, rotationPart.height * this.boardScale / 2 + 23);
     const inset = rotationHandle.offsetWidth / 2 + 3;
-    const handlePoint = direction => ({
-      x: Math.max(inset, Math.min(width - inset, center.x + Math.sin(angle) * reach * direction)),
-      y: Math.max(inset, Math.min(height - inset, center.y - Math.cos(angle) * reach * direction))
+    const handlePoint = sign => ({
+      x: Math.max(inset, Math.min(width - inset, center.x + direction.x / length * reach * sign)),
+      y: Math.max(inset, Math.min(height - inset, center.y + direction.y / length * reach * sign))
     });
     let { x, y } = handlePoint(1);
     if (Math.hypot(x - center.x, y - center.y) < 26) ({ x, y } = handlePoint(-1));
@@ -516,7 +572,10 @@ class MapView {
   }
 
   position(node, point, forceHidden = false) {
-    const { x, y } = this.toScreen(point);
+    this.positionOnScreen(node, this.toScreen(point), forceHidden);
+  }
+
+  positionOnScreen(node, { x, y }, forceHidden = false) {
     node.hidden = forceHidden || x < 0 || y < 0 || x > this.width || y > this.height;
     node.style.left = `${x}px`;
     node.style.top = `${y}px`;
@@ -532,14 +591,13 @@ class MapView {
     });
   }
 
-  drawWorkstationEdges(ratio, width, height, scaleX, scale) {
-    const { ctx, center, plan } = this;
-    const frame = plan.frame;
-    const left = width / 2 + (frame.x - center.x) * scaleX, top = height / 2 + (frame.y - center.y) * scale;
-    const sx = frame.width * scaleX / boardSize, sy = frame.height * scale / boardSize;
-    const line = ([a, b]) => {
-      ctx.moveTo(left + a.x * sx, top + a.y * sy);
-      ctx.lineTo(left + b.x * sx, top + b.y * sy);
+  drawWorkstationEdges(ratio, projection) {
+    const { ctx, plan } = this;
+    const project = p => projectMapPoint(projection, plan.fromBoard(p));
+    const line = seam => {
+      const [a, b] = seam.map(project);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
     };
     const stroke = (color, pixels) => {
       ctx.strokeStyle = "#ffffff";
@@ -561,9 +619,9 @@ class MapView {
       ctx.beginPath();
       line(this.seam);
       stroke(planInk.joined, 4);
-      for (const p of this.seam) {
+      for (const p of this.seam.map(project)) {
         ctx.beginPath();
-        ctx.arc(left + p.x * sx, top + p.y * sy, 2.75, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 2.75, 0, Math.PI * 2);
         ctx.fillStyle = "#ffffff";
         ctx.fill();
         ctx.lineWidth = 1.75;
@@ -579,19 +637,21 @@ class MapView {
     const w = Math.round(mini.clientWidth * ratio), h = Math.round(mini.clientHeight * ratio);
     if (mini.width !== w) mini.width = w;
     if (mini.height !== h) mini.height = h;
-    const pixels = Math.min(w - 8 * ratio, h - 6 * ratio) / boardSize;
+    const aspect = this.plan.horizontalScale * this.plan.frame.width / this.plan.frame.height;
+    const sideways = this.plan.viewTurns % 2 === 1;
+    const pixels = Math.min((w - 8 * ratio) / (sideways ? 1 : aspect), (h - 6 * ratio) / (sideways ? aspect : 1)) / boardSize;
     if (pixels <= 0) return;
-    const dx = (w - boardSize * pixels) / 2, dy = (h - boardSize * pixels) / 2;
+    const projection = floorViewMatrix(this.plan.viewTurns, pixels * aspect, pixels, { x: boardSize / 2, y: boardSize / 2 }, { x: w / 2, y: h / 2 });
     const parts = this.parts ?? this.plan.objects;
     let base = this.miniBase;
-    if (!base || base.parts !== parts || base.image.width !== w || base.image.height !== h) {
+    if (!base || base.parts !== parts || base.plan !== this.plan || base.image.width !== w || base.image.height !== h) {
       const image = document.createElement("canvas");
       image.width = w;
       image.height = h;
       const ctx = image.getContext("2d");
       ctx.fillStyle = "#edf0f6";
       ctx.fillRect(0, 0, w, h);
-      ctx.setTransform(pixels, 0, 0, pixels, dx, dy);
+      ctx.setTransform(projection);
       ctx.fillStyle = planInk.floor;
       ctx.fillRect(boardInset, boardInset, boardSize - 2 * boardInset, boardSize - 2 * boardInset);
       for (const part of parts) {
@@ -609,17 +669,16 @@ class MapView {
         ctx.fill();
         ctx.restore();
       }
-      this.miniBase = base = { parts, image };
+      this.miniBase = base = { parts, plan: this.plan, image };
     }
     const ctx = mini.getContext("2d");
     ctx.resetTransform();
     ctx.drawImage(base.image, 0, 0);
-    ctx.setTransform(pixels, 0, 0, pixels, dx, dy);
-    const start = this.plan.toBoard(this.toFloor({ x: 0, y: 0 }));
-    const end = this.plan.toBoard(this.toFloor({ x: this.width, y: this.height }));
+    ctx.setTransform(projection);
+    const view = this.visibleBoard();
     const clamp = v => Math.max(0, Math.min(boardSize, v));
     ctx.beginPath();
-    ctx.rect(clamp(start.x), clamp(start.y), clamp(end.x) - clamp(start.x), clamp(end.y) - clamp(start.y));
+    ctx.rect(clamp(view.left), clamp(view.top), clamp(view.right) - clamp(view.left), clamp(view.bottom) - clamp(view.top));
     paintPart(ctx, "#284ee812", "#7d96da", .7 * ratio / pixels);
     const anchor = this.rotationPart ?? (this.activePoint && this.plan.toBoard(this.activePoint));
     if (anchor) {
@@ -639,32 +698,27 @@ class MapView {
     const pixelHeight = Math.round(height * ratio);
     if (this.canvas.width !== pixelWidth) this.canvas.width = pixelWidth;
     if (this.canvas.height !== pixelHeight) this.canvas.height = pixelHeight;
-    const { ctx, scale, scaleX } = this;
+    const { ctx, scale } = this;
     ctx.resetTransform();
     ctx.fillStyle = planInk.outside;
     ctx.fillRect(0, 0, pixelWidth, pixelHeight);
     ctx.save();
-    ctx.setTransform(scaleX * ratio, 0, 0, scale * ratio,
-      (width / 2 - this.center.x * scaleX) * ratio, (height / 2 - this.center.y * scale) * ratio);
+    const projection = this.screenProjection(scale);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.transform(projection.a, projection.b, projection.c, projection.d, projection.e, projection.f);
     const labels = this.boardScale >= 1.7 ? this.seatLabels ?? [] : [];
     const reserved = [];
     for (const { node, point } of this.markers.values()) this.position(node, point);
-    const boardScaleX = scaleX * this.plan.frame.width / boardSize;
-    for (const { node, point, label } of labels.length ? this.markers.values() : []) {
+    const origin = this.canvas.getBoundingClientRect();
+    const reserve = rect => reserved.push({ x: rect.left + rect.width / 2 - origin.left,
+      y: rect.top + rect.height / 2 - origin.top, w: rect.width, h: rect.height });
+    for (const { node, label } of labels.length ? this.markers.values() : []) {
       if (node.hidden) continue;
-      const p = this.plan.toBoard(point), dot = node.getBoundingClientRect();
-      reserved.push({ ...p, w: dot.width / boardScaleX, h: dot.height / this.boardScale });
-      if (label.hidden) continue;
-      const tag = label.getBoundingClientRect();
-      reserved.push({ x: p.x + (tag.left + tag.width / 2 - dot.left - dot.width / 2) / boardScaleX,
-        y: p.y + (tag.top + tag.height / 2 - dot.top - dot.height / 2) / this.boardScale,
-        w: (tag.width + 4) / boardScaleX, h: (tag.height + 4) / this.boardScale });
+      reserve(node.getBoundingClientRect());
+      if (!label.hidden) reserve(label.getBoundingClientRect());
     }
-    const topLeft = this.plan.toBoard(this.toFloor({ x: 0, y: 0 }));
-    const bottomRight = this.plan.toBoard(this.toFloor({ x: width, y: height }));
-    const viewport = { left: topLeft.x, top: topLeft.y, right: bottomRight.x, bottom: bottomRight.y };
-    this.numberLabels = this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview,
-      labels, reserved, this.activeSpotId, this.boardScale, viewport);
+    const desks = this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview,
+      { activeSpotId: this.activeSpotId, boardScale: this.boardScale, viewport: this.visibleBoard() });
     if (this.seam && !this.availableEdges) {
       const [a, b] = this.seam.map(point => this.plan.fromBoard(point));
       ctx.beginPath();
@@ -677,7 +731,21 @@ class MapView {
     if (this.landmarkArea) this.plan.drawLandmarkArea(ctx, this.landmarkArea);
     this.drawSeatTargets();
     ctx.restore();
-    if (this.availableEdges) this.drawWorkstationEdges(ratio, width, height, scaleX, scale);
+    this.numberLabels = [];
+    if (labels.length) {
+      const visible = [];
+      for (const seat of labels) {
+        const p = projectMapPoint(projection, seat);
+        if (p.x < -60 || p.y < -60 || p.x > width + 60 || p.y > height + 60) continue;
+        const desk = desks.get(seat.spotId);
+        visible.push({ seat, p, desk: desk && projectMapPoint(projection, this.plan.fromBoard(desk)) });
+      }
+      ctx.save();
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      this.numberLabels = paintWorkstationNumbers(ctx, visible, reserved, this.boardScale);
+      ctx.restore();
+    }
+    if (this.availableEdges) this.drawWorkstationEdges(ratio, projection);
     this.drawSelectionRegion(ratio);
     this.drawRotationHandle(ratio);
     if (this.photoReference) {
@@ -688,8 +756,9 @@ class MapView {
     }
     this.areaLabel.hidden = !this.landmarkArea;
     if (this.landmarkArea) {
-      const { x, y, width } = this.landmarkArea.bounds;
-      this.position(this.areaLabel, { x: x + width / 2, y });
+      const { x, y, width, height } = this.landmarkArea.bounds;
+      const a = projectMapPoint(projection, { x, y }), b = projectMapPoint(projection, { x: x + width, y: y + height });
+      this.positionOnScreen(this.areaLabel, { x: (a.x + b.x) / 2, y: Math.min(a.y, b.y) });
     }
     this.drawMiniMap(ratio);
   }

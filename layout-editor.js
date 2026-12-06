@@ -620,7 +620,8 @@ function setLayoutRotation(rotation, exact = false) {
 function rotationBearing(event, frame) {
   const dx = event.clientX - frame.x, dy = event.clientY - frame.y;
   if (Math.hypot(dx, dy) < 12) return null;
-  return angleDegrees(Math.atan2(dy / frame.scaleY, dx / frame.scaleX));
+  const direction = turnMapVector(dx, dy, -frame.turns);
+  return angleDegrees(Math.atan2(direction.y / frame.scaleY, direction.x / frame.scaleX));
 }
 
 function bindLayoutRotation() {
@@ -638,7 +639,7 @@ function bindLayoutRotation() {
     // Snap feedback can wrap the toolbar and move the canvas during this gesture.
     const center = mapView.toScreen(mapView.plan.fromBoard(pivot));
     const rect = mapView.canvas.getBoundingClientRect();
-    const frame = { x: rect.left + center.x, y: rect.top + center.y,
+    const frame = { x: rect.left + center.x, y: rect.top + center.y, turns: mapView.plan.viewTurns,
       scaleX: mapView.scaleX * mapView.plan.frame.width / boardSize, scaleY: mapView.boardScale };
     const bearing = rotationBearing(event, frame);
     if (bearing === null) return;
@@ -949,7 +950,7 @@ function bindLayoutEditor() {
     if (event.target === layoutUI.shape) renderLayoutEditor();
     renderPins();
   });
-  bindLayoutTouchButtons();
+  bindMapToolbarTouchButtons();
   layoutUI.properties.addEventListener("submit", event => {
     event.preventDefault();
     const draft = state.layoutEdit?.properties;
@@ -968,17 +969,15 @@ function bindLayoutEditor() {
   });
 }
 
-function bindLayoutTouchButtons() {
-  const toolbar = layoutUI.toolbar;
+function bindMapToolbarTouchButtons() {
   let tap, activated;
   document.addEventListener("pointerdown", () => { activated = null; }, true);
-  toolbar.addEventListener("pointerdown", event => {
+  const beginTap = event => {
     const button = event.target.closest("button");
     tap = event.pointerType === "touch" && event.isPrimary && button && !button.disabled ?
       { button, id: event.pointerId, x: event.clientX, y: event.clientY } : null;
-  });
-  toolbar.addEventListener("pointercancel", () => { tap = null; });
-  toolbar.addEventListener("pointerup", event => {
+  };
+  const endTap = event => {
     const start = tap;
     tap = null;
     if (!start || start.id !== event.pointerId || start.button.disabled ||
@@ -987,7 +986,12 @@ function bindLayoutTouchButtons() {
     // Some browsers omit the click on the first tap after a canvas drag.
     activated = { x: event.clientX, y: event.clientY, time: performance.now() };
     start.button.click();
-  });
+  };
+  for (const toolbar of [layoutUI.toolbar, photoUI.tools]) {
+    toolbar.addEventListener("pointerdown", beginTap);
+    toolbar.addEventListener("pointercancel", () => { tap = null; });
+    toolbar.addEventListener("pointerup", endTap);
+  }
   // The toolbar can reflow after the action, retargeting the native click to
   // another control under the same finger. Consume that tap only once.
   document.addEventListener("click", event => {

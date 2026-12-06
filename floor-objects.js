@@ -142,8 +142,8 @@ function paintPlanterBench(ctx, object) {
   paintPart(ctx, planInk.planterBed, planInk.deskEdge, .85);
 }
 
-function paintFloorPart(ctx, object, selected = false, boardScale = 1) {
-  const { kind, x, y, width: w, height: h, rotation, label, shape } = object;
+function paintFloorPart(ctx, object, selected = false) {
+  const { kind, x, y, width: w, height: h, rotation, shape } = object;
   const halfW = w / 2, halfH = h / 2;
   ctx.save();
   ctx.translate(x, y);
@@ -257,13 +257,33 @@ function paintFloorPart(ctx, object, selected = false, boardScale = 1) {
       break;
   }
 
-  if (label) {
-    ctx.fillStyle = planInk.text;
-    const size = Math.min(15, 17 / boardScale, h * .3, Math.max(8, w / (label.length * .82)));
-    ctx.font = `600 ${size}px "Malgun Gothic", sans-serif`;
+  ctx.restore();
+}
+
+function paintFloorLabel(ctx, object, boardScale) {
+  const { label, width, height } = object;
+  ctx.save();
+  ctx.translate(object.x, object.y);
+  ctx.rotate(object.rotation * Math.PI / 180);
+  ctx.translate(0, (object.labelOffset ?? 0) * height);
+  const m = ctx.getTransform(), unit = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+  const span = (Math.abs(m.a) * width + Math.abs(m.c) * height) / unit;
+  const hall = label === "엘리베이터 홀";
+  const size = hall ? Math.max(10 / boardScale, Math.min(14, 16 / boardScale)) :
+    Math.min(15, 17 / boardScale, (span - 2) / (label.length * .92), (Math.abs(m.b) * width + Math.abs(m.d) * height) / unit * .55);
+  if (hall || size * boardScale >= 6.5) {
+    ctx.setTransform(unit, 0, 0, unit, m.e, m.f);
+    ctx.font = `${hall ? 700 : 600} ${size}px "Malgun Gothic", sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, 0, (object.labelOffset ?? 0) * h, Math.max(1, w - 2));
+    ctx.lineJoin = "round";
+    if (hall) {
+      ctx.lineWidth = 3 / boardScale;
+      ctx.strokeStyle = "#f9fafc";
+      ctx.strokeText(label, 0, 0);
+    }
+    ctx.fillStyle = planInk.text;
+    ctx.fillText(label, 0, 0);
   }
   ctx.restore();
 }
@@ -346,6 +366,17 @@ function isLayoutPart(object) {
     (object.label === undefined || typeof object.label === "string");
 }
 
+function elevatorViewTurns(objects) {
+  const hall = objects.find(p => p.kind === "room" && p.label === "엘리베이터 홀");
+  const cars = objects.filter(p => p.kind === "elevator");
+  // The shared floor template places the core on the east, including partial surveys.
+  if (!hall && !cars.length) return 1;
+  const center = hall ?? { x: cars.reduce((n, p) => n + p.x, 0) / cars.length,
+    y: cars.reduce((n, p) => n + p.y, 0) / cars.length };
+  const dx = center.x - boardSize / 2, dy = center.y - boardSize / 2;
+  return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 1 : 3) : (dy >= 0 ? 0 : 2);
+}
+
 function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverageNote, ...extras }) {
   const unitX = frame.width / boardSize, unitY = frame.height / boardSize;
   function toBoard({ x, y }) {
@@ -367,7 +398,7 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
     return floorPart("seat", x, y, ...floorKinds.seat.size);
   }
 
-  function draw(ctx, seatPoints, parts = objects, selection = [], preview = [], seatLabels = [], reserved = [], activeSpotId, boardScale = 1, viewport) {
+  function draw(ctx, seatPoints, parts = objects, selection = [], preview = [], { activeSpotId, boardScale = 1, viewport } = {}) {
     ctx.save();
     ctx.translate(frame.x, frame.y);
     ctx.scale(unitX, unitY);
@@ -388,7 +419,7 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
       if (object.shape === "joined-workstation" && object.spotId) desks.set(object.spotId, object);
       if (!visible(object, (object.width + object.height) / 2 + 1)) continue;
       const active = selectedDesks.has(object.id) || Boolean(object.spotId && object.spotId === activeSpotId);
-      paintFloorPart(ctx, object, active, boardScale);
+      paintFloorPart(ctx, object, active);
     }
     for (const spot of seatPoints) {
       const seat = seatPart(spot), desk = desks.get(spot.id);
@@ -397,19 +428,26 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
       if (desk) paintWorkstationChair(ctx, seat, desk, active);
       else paintFloorPart(ctx, seat, active);
     }
-    const labels = seatLabels.filter(seat => visible(toBoard(seat), 60 / boardScale));
-    const numbers = labels.length ? paintWorkstationNumbers(ctx, labels, desks, toBoard, reserved, boardScale) : [];
+    for (const object of ordered) {
+      if (object.label && !Object.hasOwn(deskProfiles, object.shape) && visible(object, (object.width + object.height) / 2)) {
+        paintFloorLabel(ctx, object, boardScale);
+      }
+    }
     for (const object of selection) outlinePart(ctx, object, false);
     if (preview.length) {
       ctx.save();
       ctx.globalAlpha = .76;
-      for (const object of preview) paintFloorPart(ctx, object, false, boardScale);
+      for (const object of preview) {
+        paintFloorPart(ctx, object);
+        if (object.label && !Object.hasOwn(deskProfiles, object.shape)) paintFloorLabel(ctx, object, boardScale);
+      }
       ctx.restore();
       for (const object of preview) outlinePart(ctx, object, true);
     }
     ctx.restore();
-    return numbers;
+    return desks;
   }
 
-  return { frame, horizontalScale, objects, coverageNote, ...extras, toBoard, fromBoard, floorZone, seatPart, draw };
+  return { frame, horizontalScale, objects, coverageNote, ...extras, viewTurns: elevatorViewTurns(objects),
+    toBoard, fromBoard, floorZone, seatPart, draw };
 }

@@ -1,12 +1,10 @@
 const inspector = Object.fromEntries([
-  "seat-title", "seat-context", "seat-location", "seat-edit", "nearby", "nearby-section",
+  "seat-title", "seat-context", "seat-location", "nearby", "nearby-section",
   "overview", "sheet", "sheet-grip", "secondary", "rotate", "edge"
 ].map(key => [key, document.getElementById(`app-${key}`)]));
 
 let sheetExpanded = false;
 let pendingSeatEdit = null;
-let launchSelectionPending = true;
-const recentSeatKey = "seat-finder-v2:recent:6";
 
 function deskForRegistration(seat) {
   if (!seat || seat.areaId) return null;
@@ -50,25 +48,19 @@ function renderSeatInspector() {
   const area = legacyArea(seat?.areaId);
   const editing = state.layoutEdit;
   const zone = seat?.zone ?? state.draft?.zone;
-  const linked = seat && deskForRegistration(seat);
   const context = finding ? (seat ? "선택한 좌석" : "층별 안내") :
     editing ? "도면 편집" : state.photoEdit ? "사진으로 수정" : state.batch ? "연속 등록" : "좌석 편집";
   const title = seat?.code ?? (selected.length ? selectionName(selected) :
     state.draft ? "좌석 번호 등록" : editing ? "요소 선택" : `${state.floor}층 도면`);
   const location = zone ? [`${state.floor}층`, `${zone} 구역`, area?.label].filter(Boolean).join(" · ") :
     selected.length ? `${state.floor}층` : editing ? "도면에서 편집할 책상이나 좌석을 선택하세요." :
-    state.seats.length ? `등록 좌석 ${state.seats.length}석 · 도면에서 좌석을 선택하세요.` :
+    state.seats.length ? (finding ? `등록 좌석 ${state.seats.length}석` : "도면에서 좌석 점을 선택해 번호를 등록하세요.") :
     state.mode === "register" && seatSync.canEdit ? "도면에서 좌석 점을 선택해 번호를 등록하세요." :
     seatSync.status === "ready" || seatSync.records.has(state.floor) ? "이 층에는 아직 등록된 좌석이 없습니다." : syncSearchMessage();
   inspector["seat-context"].textContent = context;
   inspector["seat-title"].textContent = title;
   inspector["seat-location"].textContent = location;
   document.body.classList.toggle("has-inspected-seat", Boolean(seat));
-  const button = inspector["seat-edit"];
-  button.hidden = !finding && (seatSync.canEdit === true || hasActiveEditorTool());
-  button.disabled = state.busy;
-  const label = linked ? "배치 편집" : seat ? "좌석 편집" : "좌석 등록";
-  (button.querySelector("[data-edit-label]") ?? button).textContent = label;
 
   const neighbors = finding && seat && !area ? state.seats.filter(other => other.id !== seat.id && !other.areaId)
     .map(other => ({ seat: other, distance: Math.hypot((seat.x - other.x) * mapView.plan.horizontalScale, seat.y - other.y) }))
@@ -90,21 +82,7 @@ function renderSeatInspector() {
   }
   inspector["nearby-section"].hidden = !neighbors.length;
   inspector.overview.setAttribute("aria-label", `${state.floor}층 전체 도면 보기`);
-  const resetLabel = finding && seat ? `${seat.code} 위치로 이동` : "전체 보기";
-  ui.reset.setAttribute("aria-label", resetLabel);
-  ui.reset.title = resetLabel;
   showSheetSecondary(Boolean(neighbors.length) || !finding && !editing && !state.photoEdit);
-}
-
-function restoreLaunchSelection() {
-  if (!launchSelectionPending || (!seatSync.records.has(state.floor) && seatSync.status !== "ready")) return;
-  launchSelectionPending = false;
-  if (state.mode !== "find" || state.floor !== initialFloor || ui.search.value) return;
-  let remembered = null;
-  try { remembered = sessionStorage.getItem(recentSeatKey); } catch { /* Storage may be disabled. */ }
-  const seat = state.seats.find(entry => entry.id === remembered) ?? state.seats.find(entry => codeKey(entry.code) === "6N13");
-  if (seat) locateSeat(seat, false);
-  else mapView.showFloorWorkspaces();
 }
 
 function enterInspectedSeatEdit({ floor, id }) {
@@ -115,7 +93,7 @@ function enterInspectedSeatEdit({ floor, id }) {
     return;
   }
   const desk = deskForRegistration(seat);
-  changeMode("register");
+  changeMode("register", seat);
   if (desk) {
     state.selectedId = seat.id;
     resetLayoutEditor();
@@ -131,14 +109,31 @@ function enterInspectedSeatEdit({ floor, id }) {
   }
 }
 
+function requestEditorEntry() {
+  if (state.mode !== "find" || state.busy || editorUI.dialog.open) return;
+  const target = { floor: state.floor, id: state.selectedId };
+  if (seatSync.canEdit === true) return enterInspectedSeatEdit(target);
+  pendingSeatEdit = target;
+  renderEditorAccess();
+  editorUI.dialog.showModal();
+  if (!editorUI.form.hidden) editorUI.password.focus();
+}
+
+function completeEditorEntry() {
+  if (!seatSync.canEdit || !editorUI.dialog.open || !pendingSeatEdit) return;
+  const target = pendingSeatEdit;
+  pendingSeatEdit = null;
+  editorUI.dialog.close();
+  enterInspectedSeatEdit(target);
+}
+
 function bindSeatInspector() {
   inspector.nearby.addEventListener("click", event => {
     const id = event.target.closest("button")?.dataset.seatId;
     const seat = state.seats.find(entry => entry.id === id);
     if (!seat || state.mode !== "find") return;
     locateSeat(seat);
-    inspector["sheet-grip"].focus({ preventScroll: true });
-    if (!smallScreen.matches) inspector["seat-edit"].focus({ preventScroll: true });
+    (smallScreen.matches ? inspector["sheet-grip"] : ui.canvas).focus({ preventScroll: true });
   });
   inspector["sheet-grip"].addEventListener("click", () => {
     sheetExpanded = !sheetExpanded;
@@ -146,21 +141,9 @@ function bindSeatInspector() {
   });
   smallScreen.addEventListener("change", renderSeatInspector);
   inspector.overview.addEventListener("click", () => mapView.fit());
-  inspector["seat-edit"].addEventListener("click", () => {
-    const target = { floor: state.floor, id: state.selectedId };
-    if (seatSync.canEdit) enterInspectedSeatEdit(target);
-    else {
-      pendingSeatEdit = target;
-      renderEditorAccess();
-      editorUI.dialog.showModal();
-    }
-  });
   editorUI.dialog.addEventListener("close", () => {
-    const target = pendingSeatEdit;
+    if (editorUI.dialog.open || !pendingSeatEdit) return;
     pendingSeatEdit = null;
-    if (target && seatSync.canEdit) enterInspectedSeatEdit(target);
+    ui.mode.focus({ preventScroll: true });
   });
-  for (const type of ["pointerdown", "keydown", "wheel", "input"]) {
-    document.addEventListener(type, () => { launchSelectionPending = false; }, { once: true, capture: true, passive: true });
-  }
 }

@@ -493,7 +493,7 @@ function additionalFloor(number, coordinates) {
   const plan = objectFloor({
     frame: { x: 0, y: 0, width: referenceSize, height: referenceSize },
     ...alignedFloorFurniture(number, parts.items, referenceSize), suggestZone,
-    coverageNote: number === "2" ? "원본 하단 일부 미확인" : ""
+    coverageNote: number === "2" ? "원본 도면에서 남쪽 일부는 확인되지 않았습니다." : ""
   });
   const spots = coordinates.map(([x, y]) => ({ id: `${x}:${y}`, x, y, zone: suggestZone({ y }) }));
   return [number, { plan, spots, zones }];

@@ -2,7 +2,7 @@ const syncUI = Object.fromEntries([
   "open", "dialog", "close", "backup", "import-panel", "import-summary", "import", "connection", "message", "undo"
 ].map(name => [name, document.getElementById(`sync-${name}`)]));
 const editorUI = Object.fromEntries([
-  "open", "dialog", "close", "connection", "form", "password", "submit", "message"
+  "dialog", "close", "connection", "form", "password", "submit", "message"
 ].map(name => [name, document.getElementById(`editor-${name}`)]));
 
 const seatSync = {
@@ -186,7 +186,6 @@ function openSeatSync() {
 
 function renderEditorAccess() {
   const { canEdit, status, unlocking } = seatSync;
-  editorUI.open.hidden = state.mode !== "register" || canEdit !== false;
   editorUI.form.hidden = canEdit !== false && !unlocking;
   editorUI.submit.disabled = unlocking || status !== "ready" || !editorPassword();
 
@@ -206,7 +205,6 @@ function takeEditorKeyFromAddress() {
   if (key === null) return null;
   link.hash = "";
   history.replaceState(history.state, "", link);
-  changeMode("register");
   return key;
 }
 
@@ -223,8 +221,9 @@ async function connectEditorAddress(key) {
   try {
     if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error("Invalid editor link");
     await enableSeatEditor(key);
+    if (state.mode === "find") enterInspectedSeatEdit({ floor: state.floor, id: null });
   } catch {
-    seatSync.editorMessage = "상단의 편집 비밀번호를 입력해 주세요.";
+    seatSync.editorMessage = "상단의 편집을 눌러 비밀번호를 입력해 주세요.";
     showMessage(ui.storageMessage, seatSync.editorMessage, "error");
   }
 }
@@ -273,7 +272,8 @@ function receiveSeatSync({ status, records }) {
 
 function setSeatEditor(canEdit) {
   seatSync.canEdit = canEdit;
-  if (canEdit && editorUI.dialog.open) editorUI.dialog.close();
+  if (canEdit) completeEditorEntry();
+  else if (canEdit === false && !state.busy && state.mode === "register") changeMode("find");
   if (canEdit && !seatSync.stopUndo) {
     seatSync.stopUndo = seatSync.store.watchFloorUndo(revisions => {
       seatSync.undoRevisions = revisions;
@@ -416,7 +416,6 @@ async function startSeatSync() {
   syncUI.import.addEventListener("click", importLegacySeatData);
   syncUI.backup.addEventListener("click", downloadFloorBackup);
   syncUI.undo.addEventListener("click", () => void undoFloorChange());
-  editorUI.open.addEventListener("click", () => editorUI.dialog.showModal());
   editorUI.close.addEventListener("click", () => editorUI.dialog.close());
   editorUI.dialog.addEventListener("close", () => {
     editorUI.form.reset();

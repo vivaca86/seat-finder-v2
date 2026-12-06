@@ -163,10 +163,11 @@ async function savePhotoRequest() {
     ctx.fillText(`자리 찾기 v2 · ${floor}층 사진 수정 요청 · 도면 버전 ${revision}`, margin, 38);
     const { x, y, width, height } = plan.frame;
     const sx = size / width, sy = size / height;
-    const project = point => ({ x: margin + (point.x - x) * sx, y: title + (point.y - y) * sy });
+    const matrix = floorViewMatrix(plan.viewTurns, sx, sy, { x: x + width / 2, y: y + height / 2 },
+      { x: margin + size / 2, y: title + size / 2 });
+    const project = point => projectMapPoint(matrix, point);
     ctx.save();
-    ctx.translate(margin - x * sx, title - y * sy);
-    ctx.scale(sx, sy);
+    ctx.transform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);
     plan.draw(ctx, points, parts);
     ctx.restore();
     drawPhotoReference(ctx, mark, project);

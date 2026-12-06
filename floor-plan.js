@@ -28,27 +28,27 @@ const floorPlan = (() => {
   // Landmark areas describe parts of the floor independently of individual desks.
   const landmarkAreas = [
     {
-      id: "north-left", zone: "4N", label: "4N 왼편", landmark: "중앙 오픈 공간 위쪽 왼편",
+      id: "north-left", zone: "4N", label: "4N 서쪽", landmark: "중앙 오픈 공간 북서쪽",
       bounds: { x: 282, y: 246, width: 816, height: 751 }
     },
     {
-      id: "north-center", zone: "4N", label: "4N 가운데", landmark: "중앙 오픈 공간 바로 위쪽",
+      id: "north-center", zone: "4N", label: "4N 가운데", landmark: "중앙 오픈 공간 북쪽",
       bounds: { x: 1106, y: 268, width: 739, height: 752 }
     },
     {
-      id: "north-right", zone: "4N", label: "4N 오른편", landmark: "오른편 계단에서 왼쪽",
+      id: "north-right", zone: "4N", label: "4N 동쪽", landmark: "동쪽 계단에서 서쪽",
       bounds: { x: 1861, y: 278, width: 754, height: 609 }
     },
     {
-      id: "south-left", zone: "4S", label: "4S 왼편", landmark: "왼편 계단 바로 위쪽",
+      id: "south-left", zone: "4S", label: "4S 서쪽", landmark: "서쪽 계단에서 북쪽",
       bounds: { x: 314, y: 1855, width: 712, height: 366 }
     },
     {
-      id: "south-center", zone: "4S", label: "4S 가운데", landmark: "중앙 오픈 공간 아래쪽",
+      id: "south-center", zone: "4S", label: "4S 가운데", landmark: "중앙 오픈 공간 남쪽",
       bounds: { x: 1037, y: 1970, width: 849, height: 606 }
     },
     {
-      id: "south-right", zone: "4S", label: "4S 오른편", landmark: "오른편 엘리베이터에서 왼쪽",
+      id: "south-right", zone: "4S", label: "4S 동쪽", landmark: "엘리베이터 홀에서 남서쪽",
       bounds: { x: 1892, y: 1970, width: 701, height: 596 }
     }
   ];

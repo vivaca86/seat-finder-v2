@@ -35,6 +35,7 @@ const state = {
 };
 const smallScreen = window.matchMedia("(max-width: 760px)");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let pendingSeatSearch = null;
 
 const mapView = new MapView(ui.stage, byId("marker-layer"), {
   plan: floors.get(initialFloor).plan,
@@ -353,6 +354,8 @@ function setActiveFloor(number) {
   if (!floor || state.floor === number || state.busy || state.draft || state.spotEdit || state.batch || state.photoEdit ||
       state.layoutEdit?.action || state.layoutEdit?.properties) return false;
   Object.assign(state, { floor: number, ...emptySeatData(), selectedId: null });
+  pendingSeatSearch = null;
+  sheetExpanded = false;
   if (state.layoutEdit) resetLayoutEditor();
   refreshSeatData();
   mapView.setPlan(floor.plan);
@@ -361,21 +364,23 @@ function setActiveFloor(number) {
 }
 
 function chooseFloor(number) {
-  if (state.busy || state.draft || state.spotEdit) return;
+  if (!floors.has(number) || ui.floorToggle.disabled || ui.floorPicker.hidden) return;
   setFloorMenu(false);
-  if (state.mode === "find") {
-    const query = `${number}층`;
-    ui.search.value = query;
-    ui.search.removeAttribute("aria-invalid");
-    showMessage(ui.searchMessage, "");
-    presentQuery(query);
-  } else if (setActiveFloor(number)) {
-    showMessage(ui.registerMessage, "");
-    showMessage(ui.spotMessage, "");
-    renderRegister();
-    renderRegistered();
-    renderPins();
-  }
+  if (!setActiveFloor(number) && state.layoutEdit) resetLayoutEditor();
+  state.selectedId = null;
+  state.query = "";
+  pendingSeatSearch = null;
+  sheetExpanded = false;
+  ui.search.value = "";
+  ui.search.removeAttribute("aria-invalid");
+  showMessage(ui.searchMessage, "");
+  showMessage(ui.registerMessage, "");
+  showMessage(ui.spotMessage, "");
+  renderFind();
+  renderRegister();
+  renderRegistered();
+  renderPins();
+  mapView.fit();
   ui.floorToggle.focus({ preventScroll: true });
 }
 
@@ -423,12 +428,12 @@ function renderFind() {
 function presentQuery(query) {
   const floor = requestedFloor(query);
   if (floor) setActiveFloor(floor);
-  const fitFloor = floor === state.floor && (ui.mapPanel.hidden || Boolean(state.selectedId) || query !== state.query);
+  if (floor === state.floor) sheetExpanded = false;
   state.query = query;
   state.selectedId = null;
   renderFind();
   renderPins();
-  if (fitFloor) mapView.showFloorWorkspaces();
+  if (floor === state.floor) mapView.fit();
 }
 
 function hasActiveEditorTool() {
@@ -545,10 +550,12 @@ function renderPins() {
   });
 }
 
-function changeMode(mode) {
-  if (state.busy || state.mode === mode) return;
+function changeMode(mode, selectedSeat = null) {
   const registering = mode === "register";
-  const previousSeat = inspectorSelection().seat;
+  if (state.busy || state.mode === mode || (registering && !seatSync.canEdit)) return;
+  const previousSeat = registering ? selectedSeat : inspectorSelection().seat;
+  pendingSeatSearch = null;
+  sheetExpanded = false;
   state.mode = mode;
   state.draft = null;
   state.spotEdit = null;
@@ -562,8 +569,10 @@ function changeMode(mode) {
   const actionLabel = registering ? "자리 찾기" : "좌석 편집";
   ui.mode.setAttribute("aria-label", actionLabel);
   ui.mode.title = actionLabel;
+  if (registering) ui.mode.removeAttribute("aria-haspopup");
+  else ui.mode.setAttribute("aria-haspopup", "dialog");
   ui.modeLabel.textContent = registering ? "자리 찾기" : "편집";
-  ui.mode.querySelector(".icon").className = `icon ${registering ? "icon-search" : "icon-menu"}`;
+  ui.mode.querySelector(".icon").className = `icon ${registering ? "icon-search" : "icon-lock"}`;
   ui.searchForm.hidden = registering;
   ui.registerPageTitle.hidden = !registering;
   ui.registeredPanel.hidden = !registering;
@@ -580,8 +589,9 @@ function changeMode(mode) {
   renderRegistered();
   renderPins();
   renderSeatSync();
-  if (previousSeat && !previousSeat.areaId) mapView.showSearchSeat(previousSeat);
-  else mapView.showFloorWorkspaces();
+  if (previousSeat?.areaId) focusArea(legacyArea(previousSeat.areaId));
+  else if (previousSeat) mapView.showSearchSeat(previousSeat);
+  else mapView.fit();
   (registering || smallScreen.matches ? ui.canvas : ui.search).focus({ preventScroll: true });
 }
 
@@ -590,18 +600,15 @@ function focusArea(area) {
   mapView.focusBounds({ x: x - 220, y: y - 160, width: width + 440, height: height + 320 });
 }
 
-function locateSeat(seat, fillInput = true) {
-  const shouldFit = state.selectedId !== seat.id || ui.mapPanel.hidden;
+function locateSeat(seat, fillInput = true, focusSeat = true) {
+  pendingSeatSearch = null;
   state.selectedId = seat.id;
-  if (state.floor === initialFloor) {
-    try { sessionStorage.setItem(recentSeatKey, seat.id); } catch { /* Storage may be disabled. */ }
-  }
   if (fillInput) ui.search.value = seat.code;
   showMessage(ui.searchMessage, "");
   ui.search.removeAttribute("aria-invalid");
   renderFind();
   renderPins();
-  if (shouldFit) {
+  if (focusSeat) {
     const area = legacyArea(seat.areaId);
     if (area) focusArea(area);
     else mapView.showSearchSeat(seat);
@@ -708,6 +715,7 @@ function closeDraft(message = "") {
 
 function setBusy(value) {
   state.busy = value;
+  if (!value && state.mode === "register" && seatSync.canEdit === false) changeMode("find");
   ui.registerPrefix.disabled = value;
   ui.save.disabled = value || Boolean(state.draft?.areaId);
   ui.deleteSeat.disabled = value;
@@ -850,7 +858,8 @@ ui.saveSpot.addEventListener("click", async () => {
 });
 
 ui.mode.addEventListener("click", () => {
-  changeMode(state.mode === "register" ? "find" : "register");
+  if (state.mode === "register") changeMode("find");
+  else requestEditorEntry();
 });
 ui.editorMore.addEventListener("click", event => {
   if (event.target.closest("button")) ui.editorMore.open = false;
@@ -880,6 +889,11 @@ document.addEventListener("pointerdown", event => {
   if (ui.editorMore.open && !ui.editorMore.contains(event.target)) ui.editorMore.open = false;
 });
 
+function waitForSeatSearch(query) {
+  pendingSeatSearch = query && seatSync.status !== "ready" && !seatSync.records.has(state.floor) ?
+    { query, floor: state.floor, x: mapView.center.x, y: mapView.center.y, zoom: mapView.zoom } : null;
+}
+
 function updateSearchInput() {
   // A mobile keyboard can keep the last digits in composition until Search is pressed.
   // Preview the current value without replacing the text or moving the caret.
@@ -887,11 +901,13 @@ function updateSearchInput() {
   showMessage(ui.searchMessage, "");
   const query = codeKey(ui.search.value);
   if (requestedFloor(query)) {
+    pendingSeatSearch = null;
     presentQuery(query);
     return;
   }
   const floor = seatPrefix.exec(query)?.[1];
   if (floor) setActiveFloor(floor);
+  waitForSeatSearch(query);
   const exact = query && state.seats.find(seat => codeKey(seat.code) === query);
   if (exact) {
     state.query = query;
@@ -919,8 +935,14 @@ ui.searchForm.addEventListener("submit", event => {
   } else {
     ui.search.removeAttribute("aria-invalid");
     showMessage(ui.searchMessage, "");
+    const floorQuery = requestedFloor(query);
+    if (floorQuery && floors.has(floorQuery)) {
+      chooseFloor(floorQuery);
+      return;
+    }
     const floor = seatPrefix.exec(query)?.[1];
     if (floor) setActiveFloor(floor);
+    waitForSeatSearch(query);
     const matches = requestedFloor(query) ? [] : findMatches(query);
     if (matches.length === 1) {
       state.query = query;
@@ -932,10 +954,13 @@ ui.searchForm.addEventListener("submit", event => {
 });
 
 ui.clearSearch.addEventListener("click", () => {
+  pendingSeatSearch = null;
+  sheetExpanded = false;
   ui.search.value = "";
   ui.search.removeAttribute("aria-invalid");
   showMessage(ui.searchMessage, "");
   presentQuery("");
+  mapView.fit();
   ui.search.focus();
 });
 
@@ -1072,13 +1097,7 @@ ui.deleteSeat.addEventListener("click", async () => {
 
 ui.zoomIn.addEventListener("click", () => mapView.zoomAt(1.4));
 ui.zoomOut.addEventListener("click", () => mapView.zoomAt(1 / 1.4));
-ui.reset.addEventListener("click", () => {
-  const seat = state.mode === "find" && state.seats.find(entry => entry.id === state.selectedId);
-  const area = seat && legacyArea(seat.areaId);
-  if (area) focusArea(area);
-  else if (seat) mapView.showSearchSeat(seat);
-  else mapView.fit();
-});
+ui.reset.addEventListener("click", () => mapView.fit());
 
 function renderUpdatedSeatData() {
   refreshSeatData();
@@ -1096,21 +1115,30 @@ function renderUpdatedSeatData() {
       showMessage(layoutUI.message, "");
     }
   }
-  if (!state.busy && state.mode === "find" && ui.search.value) {
-    const query = codeKey(ui.search.value);
-    const exact = state.seats.find(seat => codeKey(seat.code) === query);
+  if (state.mode === "find" && state.selectedId) {
+    const seat = state.seats.find(entry => entry.id === state.selectedId);
+    if (!seat) {
+      state.selectedId = null;
+      state.query = codeKey(ui.search.value);
+    } else if (ui.search.value && codeKey(ui.search.value) !== codeKey(seat.code)) {
+      ui.search.value = seat.code;
+      state.query = codeKey(seat.code);
+    }
+  }
+  const pending = pendingSeatSearch;
+  if (pending && (seatSync.records.has(state.floor) || seatSync.status === "ready")) {
+    pendingSeatSearch = null;
+    const exact = state.mode === "find" && pending.floor === state.floor && pending.query === codeKey(ui.search.value) &&
+      state.seats.find(seat => codeKey(seat.code) === pending.query);
     if (exact) {
-      state.query = query;
-      locateSeat(exact, false);
-    } else if (state.selectedId) {
-      presentQuery(query);
+      state.query = pending.query;
+      locateSeat(exact, false, pending.zoom === mapView.zoom && pending.x === mapView.center.x && pending.y === mapView.center.y);
     }
   }
   renderFind();
   renderRegister();
   renderRegistered();
   renderPins();
-  restoreLaunchSelection();
 }
 
 refreshSeatData();
@@ -1123,5 +1151,5 @@ renderFind();
 renderRegister();
 renderRegistered();
 renderPins();
-mapView.showFloorWorkspaces();
+mapView.fit();
 startSeatSync();
