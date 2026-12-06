@@ -54,7 +54,7 @@ function rememberLayoutSelection(edit, refs) {
 
 function endLayoutPreview(edit) {
   Object.assign(edit, { action: null, properties: false, point: null, hoverPoint: null, edgeFit: null,
-    dragging: false, grabOrigin: null, grabbedId: null, rearTarget: null, baseRevision: undefined });
+    dragging: false, grabOrigin: null, grabbedId: null, rearTarget: null, priorWorktopSelection: null, baseRevision: undefined });
 }
 
 function reconcileLayoutSelection(edit) {
@@ -244,12 +244,19 @@ function layoutPlacement(edit, point, selection, layout) {
     return placement?.object ? { ...placement, items: [{ object: placement.object }] } :
       { items: [], error: placement?.error || "상판을 붙일 책상 가장자리를 선택하세요." };
   }
+  const movingChair = edit.action === "move" && selection.length === 1 && selection[0].seats && !edit.edgeFit;
+  if (movingChair) {
+    const board = mapView.plan.toBoard(point), original = selection[0].object;
+    if (Math.hypot(board.x - original.x, board.y - original.y) <= (edit.moveTolerance ?? .001)) {
+      return { items: movingLayoutItems(layout, selection), unchanged: true, error: "" };
+    }
+  }
   const items = layoutPlacementItems(edit, point, selection, layout);
   const scene = deskPlacementScene(layout, items);
   const validate = candidate => layoutPlacementError(candidate, layout, scene);
   if (edit.edgeFit) return fitChosenEdge(items, edit, scene, validate, edit.flipped);
   // Moving by the chair puts that chair at the tapped point, with its desk in tow.
-  if (edit.action === "move" && selection.length === 1 && selection[0].seats) return { items, error: validate(items) };
+  if (movingChair) return { items, error: validate(items) };
   const placement = snapWorkstation(items, edit, scene, validate);
   return { ...placement, error: placement.seam ? "" : validate(placement.items) };
 }
@@ -347,7 +354,7 @@ function propertyPlacement(layout, selection, changes, edit) {
   const part = items[0].object;
   if (part.shape !== "joined-workstation") {
     const geometryChanged = ["width", "height", "rotation", "shape"].some(key => Object.hasOwn(changes, key));
-    const surface = part.kind === "desk" || part.kind === "cabinet";
+    const surface = isFurnitureSurface(part);
     return { items, error: surface && geometryChanged ? layoutPlacementError(items, layout) : "" };
   }
   const scene = deskPlacementScene(layout, items);
@@ -662,7 +669,7 @@ function pickLayoutArea(start, end) {
 function layoutPlacementError(items, layout, scene = deskPlacementScene(layout, items)) {
   if (!items.length) return "선택한 요소를 다시 확인하세요.";
   const plan = mapView.plan;
-  const surfaces = items.filter(({ object }) => object.kind === "desk" || object.kind === "cabinet");
+  const surfaces = items.filter(({ object }) => isFurnitureSurface(object));
   if (surfaces.some(({ object }) => !isLayoutPart({ ...object, id: "preview" }))) {
     return "가구의 크기와 방향을 확인해 주세요.";
   }
@@ -818,6 +825,7 @@ function pickLayoutLocation(point, pointerType) {
   if (edit.action === "remove" || edit.properties) return;
   if (edit.action) {
     edit.point = { x: point.x, y: point.y };
+    if (edit.action === "move") edit.moveTolerance = Math.min(1, 1 / mapView.boardScale);
     edit.hoverPoint = null;
     edit.snapDistance = layoutSnapDistance(edit.heading !== undefined);
     presentLayoutChange();
@@ -926,6 +934,7 @@ function startLayoutAction(action, kind) {
   const adding = rearShape ? "cabinet" : kind;
   Object.assign(edit, { action, point: null, hoverPoint: null, heading: undefined, flipped: undefined, edgeFit: null, grabOrigin: null, grabbedId: null,
     snapDistance: layoutSnapDistance(), baseRevision: seatSync.records.get(state.floor)?.revision ?? 0,
+    priorWorktopSelection: rearShape ? edit.selected : null,
     adding, rearShape, rearTarget: null, worktopDeskId: null, rearReviewed: false,
     newSpotId: action === "add" && (adding === "desk" || adding === "seat") ? `manual-${crypto.randomUUID()}` : null, properties: false });
   if (action === "add") rememberLayoutSelection(edit, []);
@@ -940,7 +949,11 @@ function startLayoutAction(action, kind) {
 
 function cancelLayoutAction() {
   if (state.busy) return;
-  Object.assign(state.layoutEdit, { action: null, point: null, hoverPoint: null, grabOrigin: null, properties: false });
+  const edit = state.layoutEdit;
+  const prior = edit.priorWorktopSelection;
+  const current = edit.baseRevision === (seatSync.records.get(state.floor)?.revision ?? 0);
+  endLayoutPreview(edit);
+  if (prior && current) rememberLayoutSelection(edit, prior);
   presentLayoutChange();
   ui.canvas.focus({ preventScroll: true });
 }
@@ -1106,15 +1119,17 @@ function updateLayoutObjects(layout, edit, action, properties) {
     return { error: "선택한 요소가 변경되었습니다. 다시 선택하세요." };
   }
   if (action === "add" || action === "move") {
-    const { items, error, mateId, mateIds } = layoutPlacement(edit, layoutPlacementPoint(edit), selected, layout);
+    const { items, error, unchanged, mateId, mateIds } = layoutPlacement(edit, layoutPlacementPoint(edit), selected, layout);
     if (error) return { error };
+    if (unchanged) return { selected: edit.selected, unchanged: true };
     const result = storeLayoutPlacement(layout, items);
     if (addingRearWorktop(edit)) {
       joinWorkstationGroup(layout, result.selected[0].id, mateId, mateIds);
       return result;
     }
     const desks = items.filter(item => item.object.kind !== "seat");
-    if ((action === "add" || selected.length === 1) && desks.length === 1 && desks[0].object.shape === "joined-workstation") {
+    if ((action === "add" || selected.length === 1 && selected[0].ref.kind === "desk") &&
+        desks.length === 1 && desks[0].object.shape === "joined-workstation") {
       joinWorkstationGroup(layout, result.selected.find(ref => ref.kind === "desk").id, mateId);
     }
     if (action === "move") {
@@ -1165,6 +1180,12 @@ async function saveLayoutChange(action, properties) {
   const edit = state.layoutEdit;
   if (!edit || state.busy || !action) return;
   if ((action === "move" || action === "add") && !layoutPlacementPoint(edit)) return;
+  if (action === "move" && edit.selected.length === 1 && edit.selected[0].kind === "seat" && visibleLayoutPlacement()?.unchanged) {
+    endLayoutPreview(edit);
+    presentLayoutChange("같은 위치입니다. 기존 배치를 유지했습니다.");
+    ui.canvas.focus({ preventScroll: true });
+    return;
+  }
   const pending = { ...edit };
   edit.saving = true;
   setBusy(true);

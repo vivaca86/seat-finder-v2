@@ -291,6 +291,55 @@ test("a chair cannot be moved onto another workstation, or apart from its unsele
   assert.match(layoutPlacement({ action: "move", snapDistance: 0 }, { x: 150, y: 120 }, partial, layout).error, /책상도 함께/);
 });
 
+test("confirming a chair at its existing location is a no-op and a real chair move preserves its bank", () => {
+  const spot = { ...geom(desk).chair, id: desk.spotId, zone: "8N" };
+  const mate = { ...desk, id: "b", x: desk.x + 45, spotId: "chair-b" };
+  const floor = { objects: [desk, mate], seats: [{ ...spot, id: "reg", code: "8N83", spotId: spot.id }],
+    customSpots: [spot, { ...geom(mate).chair, id: mate.spotId, zone: "8N" }], removedSpotIds: [],
+    groups: [{ id: "bank", parts: ["a", "b"], spots: [spot.id, mate.spotId] }] };
+  const before = structuredClone(floor);
+  const edit = { action: "move", selected: [{ kind: "seat", id: spot.id }], moveTolerance: .25,
+    point: { x: spot.x + .1, y: spot.y - .05 } };
+  assert.equal(updateLayoutObjects(floor, edit, "move").unchanged, true);
+  assert.deepEqual(structuredClone(floor), before);
+  edit.point = { x: spot.x + 4, y: spot.y - 5 };
+  assert.equal(updateLayoutObjects(floor, edit, "move").error, undefined);
+  samePoint(geom(floor.objects[0]).chair, edit.point);
+  samePoint(floor.customSpots[0], edit.point);
+  samePoint(floor.seats[0], edit.point);
+  assert.equal(floor.seats[0].code, "8N83");
+  assert.deepEqual(structuredClone(floor.groups), before.groups);
+  const deskMove = { action: "move", selected: [{ kind: "desk", id: desk.id }], snapDistance: 0,
+    point: { x: desk.x + 80, y: desk.y - 40 } };
+  assert.equal(updateLayoutObjects(floor, deskMove, "move").error, undefined);
+  samePoint(floor.objects[0], deskMove.point);
+  samePoint(geom(floor.objects[0]).chair, floor.seats[0]);
+  assert.deepEqual(structuredClone(floor.groups), before.groups);
+});
+
+test("table adds and moves reject overlapping desks and chairs while allowing rooms and shared edges", () => {
+  const room = { id: "room", kind: "room", x: 100, y: 100, width: 140, height: 100, rotation: 0 };
+  const fixed = { id: "desk", kind: "desk", x: 80, y: 100, width: 20, height: 12, rotation: 0 };
+  const floor = { objects: [room, fixed], customSpots: [{ id: "chair", x: 145, y: 100, zone: "8N" }],
+    seats: [], removedSpotIds: [], groups: [] };
+  const add = { action: "add", adding: "table", selected: [], point: { x: fixed.x, y: fixed.y } };
+  assert.match(updateLayoutObjects(floor, add, "add").error, /겹칩니다/);
+  add.point = { x: 108, y: 100 }; // The 36-wide table touches the desk's right edge inside the room.
+  const added = updateLayoutObjects(floor, add, "add");
+  assert.equal(added.error, undefined);
+  const before = structuredClone(floor);
+  const move = { action: "move", selected: added.selected };
+  for (const point of [fixed, floor.customSpots[0]]) {
+    move.point = point;
+    assert.match(layoutPlacement(move, point, selectedLayoutItems(floor, move.selected), floor).error, /겹칩니다/);
+    assert.match(updateLayoutObjects(floor, move, "move").error, /겹칩니다/);
+    assert.deepEqual(structuredClone(floor), before);
+  }
+  move.point = { x: 108, y: 115 };
+  assert.equal(updateLayoutObjects(floor, move, "move").error, undefined);
+  samePoint(floor.objects.at(-1), move.point);
+});
+
 test("desk and standalone seat placement respect fixed facilities but allow room interiors and round furniture corners", () => {
   const fixed = { kind: "elevator", id: "lift", x: 260, y: 260, width: 28, height: 30, rotation: 35 };
   const floor = { seats: [], customSpots: [], objects: [] };

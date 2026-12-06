@@ -192,6 +192,7 @@ async function registerBatchSpot(spot) {
     }
     const registration = result.registration ?? { code, zone };
     advanceBatch(batch, result.alreadyRegistered ? null : result.record.revision, registration);
+    markRecentRegistration(id);
     showMessage(batchUI.message, result.alreadyRegistered ? `이전에 저장한 ${registration.code} 확인 · 다음 의자를 선택하세요.` : `${code} 등록`, "success");
     renderRegistered();
     renderPins();

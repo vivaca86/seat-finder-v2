@@ -224,7 +224,8 @@ function bindSeatInspector() {
     const id = event.target.closest("button")?.dataset.seatId;
     const seat = state.seats.find(entry => entry.id === id);
     if (!seat || state.mode !== "find") return;
-    chooseFindSeat(seat);
+    chooseFindSeat(seat, { showWholeFloor: false });
+    mapView.revealSeat(seat);
     (smallScreen.matches ? inspector["sheet-grip"] : ui.canvas).focus({ preventScroll: true });
   });
   inspector["sheet-grip"].addEventListener("click", () => {

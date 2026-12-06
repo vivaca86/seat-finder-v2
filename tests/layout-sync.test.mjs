@@ -69,3 +69,24 @@ test("group membership order and metadata-only refreshes do not invalidate selec
   assert.equal(f.reconcileLayoutSelection(f.edit), "");
   assert.equal(f.edit.selected.length, 4);
 });
+
+test("canceling a rear top restores its original selection only while that floor version is current", () => {
+  for (const peerChanged of [false, true]) {
+    const desk = { kind: "desk", id: "A" }, state = { floor: "8", groups: [] };
+    const edit = state.layoutEdit = { selected: [desk], individual: true, action: null };
+    const records = new Map([["8", { revision: 42 }]]);
+    const { start, cancel } = runInNewContext(source + "\n" +
+      slice(editor, "function startLayoutAction", "function openLayoutProperties") +
+      "\n({start:startLayoutAction,cancel:cancelLayoutAction})", {
+      state, seatSync: { records }, worktopModes: { "worktop-end": {} }, ui: { canvas: { focus() {} } },
+      selectedLayoutItems: () => [{ ref: desk, object: desk }], layoutSnapDistance: () => 3,
+      deskUnlinkNotice: () => "", presentLayoutChange() {}, previewWorktopOnDesk() {}
+    });
+    start("add", "worktop-end");
+    assert.equal(edit.selected.length, 0);
+    if (peerChanged) records.set("8", { revision: 43 });
+    cancel();
+    assert.equal(edit.action, null);
+    assert.deepEqual(Array.from(edit.selected), peerChanged ? [] : [desk]);
+  }
+});

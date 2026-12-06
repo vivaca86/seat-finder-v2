@@ -132,15 +132,17 @@ test("a spanning end worktop preserves an existing bank's chair choices", () => 
   assert.deepEqual(structuredClone(layout), expected);
 });
 
-test("joining and detaching a workstation still moves its linked chair", () => {
+test("a workstation and chair keep their bank until an actual join transfers both to another bank", () => {
   const layout = fixture();
   layout.groups.push({ id: "first", parts: ["a"], spots: ["chair-a"] },
     { id: "second", parts: ["b", "return"], spots: ["chair-b"] });
+  const original = structuredClone(layout.groups);
+  join(layout, "b");
+  join(layout, "b", "missing-target");
+  assert.deepEqual(structuredClone(layout.groups), original);
   join(layout, "b", "a");
   assert.deepEqual(structuredClone(layout.groups), [
     { id: "first", parts: ["a", "b"], spots: ["chair-a", "chair-b"] },
     { id: "second", parts: ["return"], spots: [] }
   ]);
-  join(layout, "b");
-  assert.deepEqual(structuredClone(layout.groups[0]), { id: "first", parts: ["a"], spots: ["chair-a"] });
 });

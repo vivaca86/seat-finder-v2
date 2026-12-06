@@ -249,6 +249,16 @@ class MapView {
     this.frameWorkspaces(point, this.width < 620 ? 2.8 : 3.4);
   }
 
+  revealSeat(point) {
+    const { width, height } = this;
+    if (!width || !height || this.isFloorOverview) return;
+    const { x, y } = this.toScreen(point);
+    const insetX = Math.min(44, width / 2), insetY = Math.min(54, height / 2);
+    const dx = Math.max(insetX, Math.min(width - insetX, x)) - x;
+    const dy = Math.max(insetY, Math.min(height - insetY, y)) - y;
+    if (dx || dy) this.pan(dx, dy);
+  }
+
   frameWorkspaces(point, boardPixels) {
     if (!this.width || !this.height) {
       this.pendingView = { point, boardPixels };
@@ -570,7 +580,7 @@ class MapView {
     });
   }
 
-  setMarkers(seats, activeId, draft, select) {
+  setMarkers(seats, activeId, draft, select, recentId = null) {
     this.selectMarker = select;
     if (this.keyboardActiveId !== activeId && !this.markerLayer.contains(document.activeElement)) {
       this.setKeyboardMarker(null);
@@ -606,14 +616,16 @@ class MapView {
         this.markers.set(point.id, marker);
       }
       marker.point = point;
+      const recent = !point.draft && point.id === recentId;
       marker.node.className = `map-marker${point.active ? " is-active" : ""}${point.draft ? " is-draft" : ""}`;
       marker.node.classList.toggle("is-removal", Boolean(point.removal));
+      marker.node.classList.toggle("is-recent", recent);
       if (!point.draft) {
-        marker.node.setAttribute("aria-label", `${point.code} 좌석`);
+        marker.node.setAttribute("aria-label", recent ? `${point.code} 방금 등록한 좌석` : `${point.code} 좌석`);
         marker.node.title = point.code;
       }
-      marker.label.textContent = point.code;
-      marker.label.hidden = !(point.active || point.draft);
+      marker.label.textContent = recent ? `✓ ${point.code}` : point.code;
+      marker.label.hidden = !(point.active || point.draft || recent);
     }
 
     for (const id of remaining) {

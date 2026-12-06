@@ -142,3 +142,69 @@ test("committing the same seat twice creates one visit, while editor upgrade add
   assert.equal(upgrade.history.entries.length, 0);
   assert.ok(upgrade.location.href.endsWith("#floor=8"));
 });
+
+function searchPage() {
+  const b = browser("https://example.test/?v=release&floor=8&seat=8N66#guide");
+  b.state.floor = "8";
+  b.state.seats = ["8N6", "8N60", "8N66", "8S66"].map(code => ({ id: code, code }));
+  b.seatSync.status = "ready";
+  Object.assign(b, {
+    mapView: { zoom: 4, fit() { this.zoom = 1; } },
+    requestedFloor: () => null, sheetExpanded: true,
+    selectSearchResult(seat) { b.state.selectedId = seat.id; b.rememberFindAddress(seat.code); },
+    presentQuery(query) { b.state.selectedId = null; b.state.query = query; }
+  });
+  b.ui.search.removeAttribute = () => {};
+  runInNewContext(source.slice(source.indexOf("function findMatches("), source.indexOf("function findAddressUrl(")) +
+    source.slice(source.indexOf("function showSeatSearch("), source.indexOf("function updateSearchInput(")), b);
+  return b;
+}
+
+test("an ambiguous short exact code shows all longer candidates and Enter confirms the exact code", () => {
+  const b = searchPage();
+  b.showSeatSearch("8N6", false);
+  assert.equal(b.state.selectedId, null);
+  assert.equal(b.state.query, "8N6");
+  assert.deepEqual(Array.from(b.findMatches("8N6"), seat => seat.code), ["8N6", "8N60", "8N66"]);
+  assert.equal(b.history.entries.length, 0);
+  b.showSeatSearch("8N6", true);
+  assert.equal(b.state.selectedId, "8N6");
+  assert.equal(new URL(b.location.href).searchParams.get("seat"), "8N6");
+  b.showSeatSearch("8N60", false);
+  assert.equal(b.state.selectedId, "8N60");
+});
+
+test("a zone and partial number can show longer candidates even when the short code is unassigned", () => {
+  const b = searchPage();
+  b.state.seats = ["7N40", "7N41", "7S4"].map(code => ({ code, id: code }));
+  for (const query of ["7", "7N", "4", "7N9"]) {
+    b.showSeatSearch(query, false);
+    assert.equal(b.state.query, "");
+  }
+  b.showSeatSearch("7N4", false);
+  assert.equal(b.state.selectedId, null);
+  assert.equal(b.state.query, "7N4");
+  assert.deepEqual(Array.from(b.findMatches("7N4"), seat => seat.code), ["7N40", "7N41"]);
+  assert.equal(b.history.entries.length, 0);
+  b.showSeatSearch("7N40", false);
+  assert.equal(b.state.selectedId, "7N40");
+});
+
+test("clear and a submitted miss remove the old shareable seat while keeping unrelated URL fields", () => {
+  const b = searchPage();
+  b.ui.search.value = "8N66";
+  b.pendingFindAddress = { seat: "8N66" };
+  b.pendingSeatSearch = { query: "8N66" };
+  b.clearFindSearch();
+  assert.equal(b.state.selectedId, null);
+  assert.equal(b.ui.search.value, "");
+  assert.equal(b.mapView.zoom, 1);
+  assert.equal(b.pendingFindAddress, null);
+  assert.equal(b.pendingSeatSearch, null);
+  assert.equal(b.location.href, "https://example.test/?v=release&floor=8#guide");
+  b.rememberFindAddress("8N66");
+  b.showSeatSearch("8N999", true);
+  assert.equal(b.location.href, "https://example.test/?v=release&floor=8#guide");
+  assert.equal(b.history.state.findResults.query, "8N999");
+  assert.equal(b.state.selectedId, null);
+});

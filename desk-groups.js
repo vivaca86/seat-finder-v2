@@ -97,9 +97,10 @@ function joinWorkstationGroup(layout, partId, mateId, mateIds = []) {
   const parts = activeFloorParts(layout);
   const part = parts.find(item => item.id === partId);
   const mate = mateId && parts.find(part => part.id === mateId);
-  const other = part.kind === "cabinet" && mate && mateIds.length > 1 &&
+  if (!part || !mate) return;
+  const other = part.kind === "cabinet" && mateIds.length > 1 &&
     parts.find(item => item.kind === "desk" && item.id !== mateId && mateIds.includes(item.id));
-  const clickedGroup = mate && layout.groups.find(group => group.parts.includes(mate.id));
+  const clickedGroup = layout.groups.find(group => group.parts.includes(mate.id));
   const otherGroup = other ? layout.groups.find(group => group.parts.includes(other.id)) : undefined;
   const group = clickedGroup ?? otherGroup;
   for (const previous of layout.groups) {
@@ -107,7 +108,6 @@ function joinWorkstationGroup(layout, partId, mateId, mateIds = []) {
     previous.parts = previous.parts.filter(id => id !== part.id);
     if (part.spotId) previous.spots = previous.spots.filter(id => id !== part.spotId);
   }
-  if (!mate) return;
   const joined = group ?? { id: `manual-bank-${crypto.randomUUID()}`, parts: [], spots: [] };
   // A spanning end panel may extend a bank, but it never merges two existing banks.
   const mates = other && (!otherGroup || otherGroup === group) ? [mate, other] : [mate];
@@ -157,7 +157,7 @@ function deskGroupRotationPlacement(layout, selection, draft, snapDistance) {
     const error = layoutPlacementError(candidate, layout, scene);
     if (error) return error;
     for (const { object } of candidate) {
-      if (object.kind !== "table" && object.kind !== "chair") continue;
+      if (object.kind !== "chair") continue;
       const surface = floorObstacleGeometry(object);
       if (surface.outline.some(p => !mapView.plan.floorZone(mapView.plan.fromBoard(p)))) return "가구 전체가 도면 안에 들어오도록 놓아 주세요.";
       if (scene.obstacles.some(other => deskOutlinesOverlap(surface, other.geometry)) ||

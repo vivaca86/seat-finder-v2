@@ -117,6 +117,7 @@ input[aria-invalid="true"] { border-color: #ad5146; }
   font-weight: 700;
 }
 .text-button:hover { text-decoration: underline; text-underline-offset: 3px; }
+#restore-number-draft { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
 .result-landmark { color: #586577; font-size: .875rem; line-height: 1.5; word-break: keep-all; }
 .find-panel .seat-list { max-width: 526px; }
 .list-summary { margin-bottom: 8px; font-size: .875rem; color: var(--muted); }
@@ -295,6 +296,10 @@ body.is-placing-spot .map-marker { pointer-events: none; }
 .marker-label::after { content: ""; position: absolute; top: 100%; left: calc(50% - 4px); border: 4px solid transparent; border-top-color: #284ee8; }
 .map-marker.is-draft .marker-label { background: #794c19; }
 .map-marker.is-draft .marker-label::after { border-top-color: #794c19; }
+.map-marker.is-recent { z-index: 1; }
+.map-marker.is-recent::before { box-shadow: 0 0 0 2px #284ee8, 0 0 0 4px #fff; }
+.map-marker.is-recent .marker-label { background: #263b84; }
+.map-marker.is-recent .marker-label::after { border-top-color: #263b84; }
 .map-marker.is-removal { background: #fae9e4cd; border-color: #ae4137; }
 .map-marker.is-removal::before { background: #ae4137; }
 .map-marker.is-removal .marker-label { background: #96392f; }

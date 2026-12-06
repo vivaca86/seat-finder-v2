@@ -51,6 +51,7 @@ function fixture() {
       return { ...result, record: { revision: server.revision } };
     },
     renderRegister: noop, renderRegistered: noop, renderPins: noop, showMessage: noop, rememberRegisteredNumber: noop,
+    markRecentRegistration: id => { state.recentSeatId = id; },
     setBusy: b => { state.busy = b; },
     hasActiveEditorTool: () => Boolean(state.draft || state.batch || state.spotEdit || state.layoutEdit || state.photoEdit)
   });
@@ -112,6 +113,7 @@ test("batch resumes the same floor, zone and next number after login; skip, undo
   f.get("batch-zone").value = "8S";
   f.get("batch-zone").change();
   await f.api.pick({ id: "chair1", zone: "8N" });
+  assert.equal(f.state.recentSeatId, f.server.seats[0].id);
   f.get("batch-skip").click();
   f.reload();
   f.auth.canEdit = false;

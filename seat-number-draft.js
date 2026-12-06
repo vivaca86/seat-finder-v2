@@ -2,6 +2,7 @@
 // the editor password and the normal transactional save checks.
 const seatNumberDraftKey = "seat-finder-v2:number-draft:1";
 let activeNumberCheckpoint = null;
+let unsavedCheckpoints = null; // Retain recoverable input even when this tab's storage is full.
 const recentSeatNumbers = new Map();
 
 function numericSeatSuffix(code, zone) {
@@ -140,63 +141,97 @@ function suggestedSeatSuffix(zone, spot) {
   return zone.length + suffix.length <= 48 ? suffix : "";
 }
 
-function readSeatNumberDraft() {
+function validNumberCheckpoint(saved) {
+  const floor = floors.get(saved?.floor);
+  if (!floor || typeof saved.value !== "string" || saved.value.length > 48 || !floor.zones.includes(saved.zone)) return false;
+  if (saved.original && !validSeat(saved.original, saved.floor, floor.zones)) return false;
+  if (!saved.original && !saved.pickedSpot && saved.needsSelection !== true) return false;
+  if (saved.pickedSpot && (typeof saved.spotId !== "string" || !Number.isFinite(saved.x) || !Number.isFinite(saved.y))) return false;
+  const attempt = saved.pendingSave;
+  if (attempt) {
+    const savedId = typeof attempt.id === "string" && (attempt.id === saved.original?.id ||
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(attempt.id));
+    return savedId && typeof attempt.code === "string" && floor.zones.includes(attempt.zone) &&
+      Number.isFinite(attempt.x) && Number.isFinite(attempt.y);
+  }
+  if (saved.needsSelection || saved.requestLocationChange || saved.createFromDeleted) return true;
+  if (!saved.original) return Boolean(saved.value) && (saved.keepZone || saved.autoSuggestedSuffix !== saved.value);
+  return saved.pickedSpot || saved.zone !== saved.original.zone || saved.value !== saved.original.code.slice(saved.zone.length);
+}
+
+function numberCheckpoints() {
+  if (unsavedCheckpoints) return unsavedCheckpoints;
   try {
-    const saved = JSON.parse(window.sessionStorage.getItem(seatNumberDraftKey));
-    const floor = floors.get(saved?.floor);
-    if (!floor || typeof saved.value !== "string" || saved.value.length > 48 || !floor.zones.includes(saved.zone)) return null;
-    if (saved.original && !validSeat(saved.original, saved.floor, floor.zones)) return null;
-    if (!saved.original && !saved.pickedSpot && saved.needsSelection !== true) return null;
-    if (saved.pickedSpot && (typeof saved.spotId !== "string" ||
-        !Number.isFinite(saved.x) || !Number.isFinite(saved.y))) return null;
-    if (!saved.needsSelection && !saved.requestLocationChange && !saved.createFromDeleted) {
-      if (!saved.original && (!saved.value || (!saved.keepZone && saved.autoSuggestedSuffix === saved.value))) return null;
-      if (saved.original && !saved.pickedSpot && saved.zone === saved.original.zone &&
-          saved.value === saved.original.code.slice(saved.zone.length)) return null;
-    }
-    return saved;
+    const record = JSON.parse(window.sessionStorage.getItem(seatNumberDraftKey));
+    if (!record) return [];
+    const { earlier = [], ...latest } = record;
+    return [latest, ...(Array.isArray(earlier) ? earlier : [])].filter(validNumberCheckpoint);
   } catch {
-    return null;
+    return [];
+  }
+}
+
+function numberCheckpointKey(saved) {
+  return saved.checkpointKey ?? JSON.stringify([saved.floor, saved.original?.id ?? null, saved.original ? null : saved.spotId]);
+}
+
+function readSeatNumberDraft() { return numberCheckpoints()[0] ?? null; }
+
+function pausedSeatNumberDraft() {
+  const currentKey = activeNumberCheckpoint === state.draft ? state.draft?.checkpointKey : null;
+  return numberCheckpoints().find(saved => saved.floor === state.floor && numberCheckpointKey(saved) !== currentKey);
+}
+
+function writeNumberCheckpoints(records) {
+  try {
+    const [latest, ...earlier] = records;
+    if (latest) window.sessionStorage.setItem(seatNumberDraftKey, JSON.stringify(earlier.length ? { ...latest, earlier } : latest));
+    else window.sessionStorage.removeItem(seatNumberDraftKey);
+    unsavedCheckpoints = null;
+    window.removeEventListener("beforeunload", warnNumberDraftExit);
+  } catch {
+    unsavedCheckpoints = records;
+    if (records.length) window.addEventListener("beforeunload", warnNumberDraftExit);
+    else window.removeEventListener("beforeunload", warnNumberDraftExit);
   }
 }
 
 function warnNumberDraftExit(event) {
-  if (!state.draft || canLeaveSeatDraft()) return;
+  if (!unsavedCheckpoints?.length) return;
   event.preventDefault();
   event.returnValue = true;
 }
 
 function clearSeatNumberDraft() {
-  window.removeEventListener("beforeunload", warnNumberDraftExit);
   // A clean selection or its Cancel button does not own a deferred checkpoint.
   if (!activeNumberCheckpoint || activeNumberCheckpoint !== state.draft) return;
+  const key = activeNumberCheckpoint.checkpointKey;
   activeNumberCheckpoint = null;
-  try { window.sessionStorage.removeItem(seatNumberDraftKey); } catch { /* Storage may be disabled. */ }
+  writeNumberCheckpoints(numberCheckpoints().filter(saved => numberCheckpointKey(saved) !== key));
 }
 
 function rememberSeatNumberDraft() {
   const draft = state.draft;
   if (!draft || !seatSync.canEdit || state.confirming) return;
   const value = ui.register.value;
-  if (canLeaveSeatDraft() || (!draft.needsSelection && !draft.original && !value)) return clearSeatNumberDraft();
+  if (!draft.pendingSave && (canLeaveSeatDraft() || (!draft.needsSelection && !draft.original && !value))) return clearSeatNumberDraft();
   const saved = { floor: state.floor, value, savedAt: Date.now(), original: draft.original, zone: draft.zone, pickedSpot: !!draft.pickedSpot,
     spotId: draft.spotId, x: draft.x, y: draft.y, keepZone: !!draft.keepZone,
     needsSelection: !!draft.needsSelection, createFromDeleted: !!draft.createFromDeleted };
   if (draft.requestLocationChange) saved.requestLocationChange = true;
   if (draft.autoSuggestedSuffix === value) saved.autoSuggestedSuffix = value;
-  try {
-    window.sessionStorage.setItem(seatNumberDraftKey, JSON.stringify(saved));
-    activeNumberCheckpoint = draft;
-    window.removeEventListener("beforeunload", warnNumberDraftExit);
-  } catch {
-    window.addEventListener("beforeunload", warnNumberDraftExit);
-  }
+  if (draft.pendingSave) saved.pendingSave = draft.pendingSave;
+  draft.checkpointKey ??= numberCheckpointKey(saved);
+  saved.checkpointKey = draft.checkpointKey;
+  activeNumberCheckpoint = draft;
+  writeNumberCheckpoints([saved, ...numberCheckpoints().filter(other => numberCheckpointKey(other) !== saved.checkpointKey)]);
 }
 
 function requestDraftSelection(draft, value, seat) {
   const original = draft.original;
   const createFromDeleted = Boolean(original && (!seat || draft.createFromDeleted));
   const replacement = { original, id: original?.id ?? null, zone: draft.zone, keepZone: true, needsSelection: true, createFromDeleted };
+  replacement.checkpointKey = draft.checkpointKey ?? numberCheckpointKey({ ...draft, floor: state.floor });
   if (draft.requestLocationChange) replacement.requestLocationChange = true;
   if (draft.autoSuggestedSuffix === value) replacement.autoSuggestedSuffix = value;
   selectDraft(replacement, value, "map");
@@ -206,16 +241,32 @@ function requestDraftSelection(draft, value, seat) {
   showMessage(ui.spotMessage, instruction, "error");
 }
 
-function resumeSeatNumberDraft(saved) {
-  if (!seatSync.canEdit || state.mode !== "find") return;
-  setActiveFloor(saved.floor);
+function resumeSeatNumberDraft(saved, inEditor = false) {
+  if (!saved || !seatSync.canEdit || state.busy || state.confirming || state.mode !== (inEditor ? "register" : "find")) return;
+  if (inEditor && (state.floor !== saved.floor || state.layoutEdit || state.batch || state.photoEdit || state.spotEdit)) return;
+  if (!inEditor) setActiveFloor(saved.floor);
+  const checkpointKey = numberCheckpointKey(saved);
+  const confirmed = saved.pendingSave && state.seats.find(row => matchesNumberSave(saved.pendingSave, row));
+  if (confirmed) {
+    if (!inEditor) changeMode("register");
+    const checked = checkedCode(saved.value, saved.zone);
+    if (checked.code === confirmed.code) {
+      writeNumberCheckpoints(numberCheckpoints().filter(other => numberCheckpointKey(other) !== checkpointKey));
+      if (!saved.original) markRecentRegistration(confirmed.id);
+      closeDraft(`${confirmed.code} 좌석이 이미 저장되었습니다.`, true);
+      return;
+    }
+    selectDraft({ ...confirmed, original: { ...confirmed }, zone: saved.zone, keepZone: true, checkpointKey }, saved.value, "list");
+    showMessage(ui.registerMessage, `${confirmed.code} 저장을 확인했습니다. 수정한 번호를 확인하세요.`);
+    return;
+  }
   const original = saved.original;
   const seat = original && state.seats.find(s => s.id === original.id);
   const points = allSeatSpots();
   const target = saved.pickedSpot && points.find(p => p.id === saved.spotId);
   const changed = (saved.createFromDeleted ? Boolean(seat) : original && !sameSeatRecord(seat, original)) || (saved.pickedSpot &&
     (!target || !sameSeatCoordinates(saved, target) || state.seats.some(s => s.id !== original?.id && claimedSpotId(s, points) === target.id)));
-  changeMode("register", seat);
+  if (!inEditor) changeMode("register", seat);
   const unconfirmedMove = target && original && !original.areaId && !saved.createFromDeleted &&
     !saved.requestLocationChange && claimedSpotId(original, points) !== target.id;
   if (saved.needsSelection || changed || unconfirmedMove) {
@@ -226,7 +277,8 @@ function resumeSeatNumberDraft(saved) {
     return;
   }
   const draft = { ...seat, original, id: seat?.id ?? null, zone: saved.zone, keepZone: saved.keepZone,
-    createFromDeleted: !!saved.createFromDeleted };
+    createFromDeleted: !!saved.createFromDeleted, checkpointKey };
+  if (saved.pendingSave) draft.pendingSave = saved.pendingSave;
   if (saved.requestLocationChange) draft.requestLocationChange = true;
   if (saved.autoSuggestedSuffix === saved.value) draft.autoSuggestedSuffix = saved.value;
   if (target) {

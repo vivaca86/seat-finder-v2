@@ -7,25 +7,25 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=placement-palette-1">
+  <link rel="stylesheet" href="styles.css?v=seat-edit-flow-1">
   <script defer src="workstations.js?v=end-worktops-1"></script>
-  <script defer src="desk-placement.js?v=mobile-resume-1"></script>
+  <script defer src="desk-placement.js?v=seat-edit-flow-1"></script>
   <script defer src="floor-objects.js?v=mobile-scope-1"></script>
   <script defer src="floor-layouts.js?v=lobby-guide-1"></script>
   <script defer src="floor-plan.js?v=lobby-guide-1"></script>
   <script defer src="seat-spots.js?v=touch-edit-2"></script>
   <script defer src="assets/floor-chairs.js"></script>
   <script defer src="assets/floor-worktops.js"></script>
-  <script defer src="map-view.js?v=worktop-hover-1"></script>
-  <script defer src="desk-groups.js?v=mobile-resume-1"></script>
-  <script defer src="layout-editor.js?v=placement-palette-1"></script>
-  <script defer src="seat-sync.js?v=reload-overview-1"></script>
+  <script defer src="map-view.js?v=seat-edit-flow-1"></script>
+  <script defer src="desk-groups.js?v=seat-edit-flow-1"></script>
+  <script defer src="layout-editor.js?v=seat-edit-flow-1"></script>
+  <script defer src="seat-sync.js?v=seat-edit-flow-1"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
-  <script defer src="batch-entry.js?v=reload-overview-1"></script>
+  <script defer src="batch-entry.js?v=seat-edit-flow-1"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
-  <script defer src="seat-number-draft.js?v=reload-overview-1"></script>
-  <script defer src="seat-inspector.js?v=reload-overview-1"></script>
-  <script defer src="app.js?v=reload-overview-1"></script>
+  <script defer src="seat-number-draft.js?v=seat-edit-flow-1"></script>
+  <script defer src="seat-inspector.js?v=seat-edit-flow-1"></script>
+  <script defer src="app.js?v=seat-edit-flow-1"></script>
 </head>
 <body data-mode="find">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -228,6 +228,7 @@
               </div>
             </div>
             <p class="field-message register-message" id="register-message" role="status" hidden></p>
+            <button type="button" class="text-button" id="restore-number-draft" hidden>이전 입력 이어쓰기</button>
           </section>
           <details class="editor-more" id="editor-more" hidden>
             <summary><svg class="app-icon" aria-hidden="true"><use href="#i-tools"></use></svg>편집 도구</summary>

@@ -96,8 +96,12 @@ function chairTouchesSurface(chair, geometry) {
   return insideDesk(chair, geometry) || geometry.sides.some(({ p, q }) => distanceToDeskJoint(chair, [p, q]) < radius);
 }
 
+function isFurnitureSurface(part) {
+  return part.kind === "desk" || part.kind === "cabinet" || part.kind === "table";
+}
+
 function blockedWorkstation(items, scene) {
-  const surfaces = items.map(item => item.object).filter(part => part.kind === "desk" || part.kind === "cabinet");
+  const surfaces = items.map(item => item.object).filter(isFurnitureSurface);
   const chairs = items.filter(item => item.object.kind === "seat").map(item => item.object);
   return surfaces.some(part => {
     const shape = floorObstacleGeometry(part);

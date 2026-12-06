@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -15,15 +16,25 @@ function numberDraftFixture() {
   const points = [{ id: "p1", zone: "8N", x: 3, y: 4 }, { id: "p2", zone: "8N", x: 7, y: 6 }];
   const plan = { toBoard: point => point };
   const state = { floor: "8", mode: "register", seats: [original], draft: { ...original, original } };
-  const ui = { register: { value: "490" } }, seatSync = { canEdit: true };
-  const api = runInNewContext(between(app, "function codeText(", "function checkedCode(") + source("seat-number-draft.js") +
+  const fields = new Map(), controls = new Map(), seatSync = { canEdit: true }, recent = [];
+  const ui = new Proxy({}, { get(_, name) {
+    if (!controls.has(name)) controls.set(name, { value: "", maxLength: 48, focus() {}, setAttribute() {}, removeAttribute() {},
+      addEventListener: (event, fn) => fields.set(name + "-" + event, fn) });
+    return controls.get(name);
+  } });
+  ui.register.value = "490";
+  const server = { seats: structuredClone(state.seats) };
+  const db = { write: async fn => fn(server) ?? {} };
+  const api = runInNewContext(between(app, "function codeText(", "function legacyArea(") + source("seat-number-draft.js") +
     between(app, "function canLeaveSeatDraft(", "function renderEditorNavigation(") +
-    between(app, "function selectDraft(", "function closeDraft(") +
-    between(app, "function storeSeatNumber(", "ui.registerForm.addEventListener") +
-    "\n({ readSeatNumberDraft, rememberSeatNumberDraft, resumeSeatNumberDraft, clearSeatNumberDraft, pickSeatLocation, editSeat, storeSeatNumber, startSeatLocationChange })", {
+    between(app, "function selectDraft(", "function removableSpot(") +
+    between(app, "function storeSeatNumber(", "ui.showDelete.addEventListener") +
+    "\n({ readSeatNumberDraft, pausedSeatNumberDraft, rememberSeatNumberDraft, resumeSeatNumberDraft, clearSeatNumberDraft, pickSeatLocation, closeDraft, editSeat, storeSeatNumber, startSeatLocationChange })", {
       window: { sessionStorage, addEventListener: (_, f) => warnings.add(f), removeEventListener: (_, f) => warnings.delete(f) },
       state, ui, seatSync, floors: new Map([["8", { zones: ["8N", "8S"], plan }]]), validSeat: s => typeof s.id === "string",
       clearRegisterMessage() {}, renderRegister() {}, renderRegistered() {}, renderPins() {}, focusRegister() {},
+      renderFloorPicker() {}, renderLayoutEditor() {}, renderBatchEntry() {}, renderPhotoReview() {}, renderSeatSync() {}, renderEditorNavigation() {},
+      crypto: { randomUUID }, markRecentRegistration: id => recent.push(id), updateSeatData: fn => db.write(fn),
       sameSeatRecord: (a, b) => !!a && Object.keys(b).every(k => a[k] === b[k]),
       sameSeatCoordinates: (a, b) => a.x === b.x && a.y === b.y, claimedSpotId: s => s.spotId,
       setActiveFloor: floor => { state.floor = floor; }, changeMode: mode => { state.mode = mode; },
@@ -32,7 +43,8 @@ function numberDraftFixture() {
       activeFloorParts: () => [], layoutPartAt: (_, point) => point.desk, showMessage: (_, msg) => messages.push(msg)
     });
   const reload = () => { state.draft = null; state.floor = "6"; state.mode = "find"; ui.register.value = ""; };
-  return { api, state, ui, seatSync, original, points, values, sessionStorage, messages, warnings, reload };
+  const save = () => fields.get("registerForm-submit")({ preventDefault() {} });
+  return { api, state, ui, seatSync, original, points, values, sessionStorage, messages, warnings, reload, server, db, recent, save };
 }
 
 test("each free chair starts its own number and zone, while a repeat tap keeps the manual correction", () => {
@@ -108,6 +120,82 @@ test("legacy clean selection snapshots do not offer to resume or change stored d
     f.sessionStorage.setItem(key, text);
     assert.equal(f.api.readSeatNumberDraft(), null);
     assert.equal(f.sessionStorage.getItem(key), text);
+  }
+});
+
+test("tapping the aisle deselects immediately; both chairs' typed entries can be restored without a reload", () => {
+  const f = numberDraftFixture();
+  f.api.rememberSeatNumberDraft(); // A manually edited registration, 8N49 -> 8N490.
+  f.api.pickSeatLocation({ desk: { kind: "room" } }, "touch");
+  assert.equal(f.state.draft, null);
+  assert.equal(f.api.pausedSeatNumberDraft().value, "490");
+  f.api.pickSeatLocation(f.points[1], "touch");
+  f.ui.register.value = "087";
+  f.api.rememberSeatNumberDraft();
+  f.api.resumeSeatNumberDraft(f.api.pausedSeatNumberDraft(), true);
+  assert.equal(f.ui.register.value, "490");
+  assert.equal(f.state.draft.id, f.original.id);
+  assert.equal(f.api.pausedSeatNumberDraft().value, "087");
+  f.api.closeDraft(); // Explicit cancel affects this entry only.
+  f.api.resumeSeatNumberDraft(f.api.pausedSeatNumberDraft(), true);
+  assert.equal(f.ui.register.value, "087");
+  assert.equal(f.state.draft.spotId, "p2");
+  f.api.closeDraft();
+  assert.equal(f.api.readSeatNumberDraft(), null);
+  assert.deepEqual(f.server.seats, [f.original]);
+});
+
+test("standalone creates and renames lock the value while saving and recover the same commit on retry or reload", async () => {
+  for (const create of [true, false]) for (const reload of [true, false]) {
+    const f = numberDraftFixture();
+    if (create) f.api.pickSeatLocation(f.points[1], "touch");
+    f.ui.register.value = "077";
+    let finish;
+    f.db.write = fn => new Promise((_, reject) => {
+      finish = () => { assert.equal(fn(f.server), undefined); reject(Error("acknowledgement lost")); };
+    });
+    const saving = f.save();
+    assert.equal(f.ui.register.readOnly, true);
+    assert.equal(f.ui.save.disabled, true);
+    assert.match(f.messages.at(-1), /8N077 저장 중/);
+    const pending = f.api.readSeatNumberDraft().pendingSave;
+    finish();
+    await saving;
+    assert.equal(f.ui.register.readOnly, false);
+    const rows = structuredClone(f.server.seats);
+    assert.equal(rows.find(row => row.id === pending.id).code, "8N077");
+    if (reload) {
+      f.reload();
+      f.state.seats = structuredClone(rows);
+      f.api.resumeSeatNumberDraft(f.api.readSeatNumberDraft());
+    } else {
+      f.db.write = async fn => fn(f.server) ?? {};
+      await f.save();
+    }
+    assert.equal(f.state.draft, null);
+    assert.equal(f.api.readSeatNumberDraft(), null);
+    assert.deepEqual(structuredClone(f.server.seats), rows);
+    assert.deepEqual(f.recent, create ? [pending.id] : []);
+  }
+});
+
+test("a changed number after an unknown save result updates the same row and a third-party change requires reselection", async () => {
+  for (const intervened of [false, true]) {
+    const f = numberDraftFixture();
+    f.api.pickSeatLocation(f.points[1], "touch");
+    f.ui.register.value = "077";
+    f.db.write = async fn => { fn(f.server); throw Error("acknowledgement lost"); };
+    await f.save();
+    const saved = f.server.seats.at(-1);
+    if (intervened) saved.code = "8N999";
+    f.ui.register.value = "088";
+    f.api.rememberSeatNumberDraft();
+    f.db.write = async fn => fn(f.server) ?? {};
+    await f.save();
+    assert.equal(f.server.seats.length, 2);
+    assert.equal(f.server.seats.find(row => row.id === saved.id).code, intervened ? "8N999" : "8N088");
+    assert.equal(Boolean(f.state.draft?.needsSelection), intervened);
+    if (intervened) assert.equal(f.api.readSeatNumberDraft().value, "088");
   }
 });
 

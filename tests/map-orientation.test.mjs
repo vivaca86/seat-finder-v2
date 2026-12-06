@@ -12,6 +12,24 @@ const { plans, MapView, floorViewMatrix, projectMapPoint, unprojectMapPoint, ele
 const near = (a, b) => assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-8,
   `${JSON.stringify(a)} differs from ${JSON.stringify(b)}`);
 
+test("selecting a nearby seat only pans as needed without changing the floor or zoom", () => {
+  const view = Object.create(MapView.prototype);
+  Object.assign(view, { plan: plans[0], canvas: { clientWidth: 390, clientHeight: 500 },
+    minZoom: 1, maxZoom: 12, zoomChange() {}, requestDraw() {} });
+  view.fit();
+  const center = { ...view.center };
+  const target = view.plan.fromBoard({ x: 500, y: 470 });
+  view.revealSeat(target);
+  near(view.center, center);
+  view.moveTo(center, 6);
+  view.revealSeat(view.toFloor({ x: 140, y: 300 }));
+  near(view.center, center);
+  view.revealSeat(target);
+  const p = view.toScreen(target);
+  assert.ok(p.x >= 44 - 1e-8 && p.x <= 346 + 1e-8 && p.y >= 54 - 1e-8 && p.y <= 446 + 1e-8);
+  assert.equal(view.zoom, 6);
+});
+
 test("all eight architectural plans place the main elevator hall at the bottom without changing floor coordinates", () => {
   assert.equal(plans.length, 8);
   for (const plan of plans) {
