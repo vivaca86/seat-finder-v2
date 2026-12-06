@@ -926,10 +926,11 @@ function setLayoutRotation(rotation, rotationStep) {
   renderPins();
 }
 
+let forwardedToolbarButton = null;
+
 function touchRotationClick(event) {
-  if (event.pointerType) return event.pointerType === "touch" || event.pointerType === "pen";
-  // The touch-toolbar fallback forwards a tap with button.click().
-  return event.isTrusted ? matchMedia("(pointer: coarse)").matches : navigator.maxTouchPoints > 0;
+  return event.pointerType === "touch" || event.pointerType === "pen" ||
+    (!event.isTrusted && forwardedToolbarButton !== null && event.currentTarget === forwardedToolbarButton);
 }
 
 function rotationBearing(event, frame) {
@@ -1388,34 +1389,42 @@ function bindLayoutEditor() {
 }
 
 function bindMapToolbarTouchButtons() {
-  let tap, activated;
-  document.addEventListener("pointerdown", () => { activated = null; }, true);
+  let tap, activatedAt = null;
+  const moreSummary = document.querySelector("#editor-more > summary");
+  document.addEventListener("pointerdown", () => { activatedAt = null; }, true);
   const beginTap = event => {
-    const button = event.target.closest("button");
-    tap = event.pointerType === "touch" && event.isPrimary && button && !button.disabled ?
-      { button, id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+    const button = event.currentTarget === moreSummary ? moreSummary : event.target.closest("button");
+    const contact = event.pointerType === "touch" || event.pointerType === "pen";
+    tap = contact && event.isPrimary && event.button === 0 && button && !button.disabled ?
+      { button, id: event.pointerId, type: event.pointerType, x: event.clientX, y: event.clientY } : null;
   };
   const endTap = event => {
     const start = tap;
     tap = null;
-    if (!start || start.id !== event.pointerId || start.button.disabled ||
+    if (!start || start.id !== event.pointerId || start.type !== event.pointerType || start.button.disabled ||
         Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10 ||
         !start.button.contains(document.elementFromPoint(event.clientX, event.clientY))) return;
     // Some browsers omit the click on the first tap after a canvas drag.
-    activated = { x: event.clientX, y: event.clientY, time: performance.now() };
-    start.button.click();
+    activatedAt = performance.now();
+    // A forwarded click can omit pointerType. Keep its origin only for this activation.
+    const previous = forwardedToolbarButton;
+    forwardedToolbarButton = start.button;
+    try {
+      start.button.click();
+    } finally {
+      forwardedToolbarButton = previous;
+    }
   };
-  for (const toolbar of [layoutUI.toolbar, photoUI.tools]) {
+  for (const toolbar of [layoutUI.toolbar, photoUI.tools, moreSummary]) {
     toolbar.addEventListener("pointerdown", beginTap);
     toolbar.addEventListener("pointercancel", () => { tap = null; });
     toolbar.addEventListener("pointerup", endTap);
   }
-  // The toolbar can reflow after the action, retargeting the native click to
-  // another control under the same finger. Consume that tap only once.
+  // After reflow the same tap's native click can have a new target and coordinates.
+  // A new physical press clears the marker above. Keyboard clicks have detail 0.
   document.addEventListener("click", event => {
-    if (!event.isTrusted || !event.detail || !activated || performance.now() - activated.time > 550 ||
-        Math.hypot(event.clientX - activated.x, event.clientY - activated.y) > 10) return;
-    activated = null;
+    if (!event.isTrusted || !event.detail || activatedAt === null || performance.now() - activatedAt > 550) return;
+    activatedAt = null;
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
