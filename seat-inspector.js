@@ -149,15 +149,8 @@ function enterInspectedSeatEdit({ floor, id }) {
     showMessage(ui.spotMessage, "선택한 좌석 정보가 변경되었습니다. 좌석을 다시 선택하세요.", "error");
     return;
   }
-  const desk = deskForRegistration(seat);
   changeMode("register", seat);
-  if (desk) {
-    state.selectedId = seat.id;
-    resetLayoutEditor();
-    chooseLayoutRefs([{ kind: "desk", id: desk.id }]);
-    mapView.focusSeatDetail(seat);
-    ui.canvas.focus({ preventScroll: true });
-  } else if (seat) {
+  if (seat) {
     editSeat(seat);
   } else if (!allSeatSpots().length) {
     resetLayoutEditor();

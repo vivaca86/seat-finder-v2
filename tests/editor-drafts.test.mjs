@@ -15,7 +15,7 @@ function numberDraftFixture() {
   const points = [{ id: "p1", x: 3, y: 4 }, { id: "p2", x: 7, y: 6 }];
   const state = { floor: "8", mode: "register", seats: [original], draft: { ...original, original } };
   const ui = { register: { value: "490" } }, seatSync = { canEdit: true };
-  const api = runInNewContext(source("seat-number-draft.js") +
+  const api = runInNewContext(between(app, "function codeText(", "function checkedCode(") + source("seat-number-draft.js") +
     between(app, "function canLeaveSeatDraft(", "function renderEditorNavigation(") +
     between(app, "function selectDraft(", "function closeDraft(") +
     between(app, "function storeSeatNumber(", "ui.registerForm.addEventListener") +
@@ -26,12 +26,31 @@ function numberDraftFixture() {
       sameSeatRecord: (a, b) => !!a && Object.keys(b).every(k => a[k] === b[k]),
       sameSeatCoordinates: (a, b) => a.x === b.x && a.y === b.y, claimedSpotId: s => s.spotId,
       setActiveFloor: floor => { state.floor = floor; }, changeMode: mode => { state.mode = mode; },
-      allSeatSpots: () => points, codeKey: s => s, legacyArea: () => null,
+      allSeatSpots: () => points, seatPrefix: /^([1-9]\d*)[ -]*([NS])/, legacyArea: () => null,
       mapView: { focus() {}, seatTargetAt: spot => spot }, showMessage: (_, msg) => messages.push(msg)
     });
   const reload = () => { state.draft = null; state.floor = "6"; state.mode = "find"; ui.register.value = ""; };
   return { api, state, ui, seatSync, original, points, values, sessionStorage, messages, warnings, reload };
 }
+
+test("selecting a free chair previews its zone's next number and retargeting preserves a manual correction", () => {
+  const f = numberDraftFixture();
+  f.state.draft = null;
+  f.state.seats.push({ id: "south", zone: "8S", code: "8S-001" });
+  const before = structuredClone(f.state.seats);
+  const north = { id: "north-free", zone: "8N", x: 8, y: 12 };
+  const south = { id: "south-free", zone: "8S", x: 32, y: 12 };
+  f.api.pickSeatLocation(north, "touch");
+  assert.equal(f.ui.register.value, "1");
+  f.api.pickSeatLocation(south, "touch");
+  assert.equal(f.ui.register.value, "-002");
+  assert.equal(f.api.readSeatNumberDraft(), null);
+  f.ui.register.value = "51";
+  f.api.pickSeatLocation(north, "touch");
+  assert.equal(f.ui.register.value, "51");
+  assert.equal(f.state.draft.zone, "8N");
+  assert.deepEqual(f.state.seats, before);
+});
 
 test("a number survives a reload in this tab, requires editor access, and remains uncommitted until saved", () => {
   const f = numberDraftFixture();
@@ -50,6 +69,26 @@ test("a number survives a reload in this tab, requires editor access, and remain
   assert.equal(f.state.seats[0].code, "8N49");
   f.api.clearSeatNumberDraft();
   assert.equal(f.api.readSeatNumberDraft(), null);
+});
+
+test("resuming a selected chair recognizes its unchanged suggestion and never treats a manual value as automatic", () => {
+  for (const changedTarget of [false, true]) {
+    for (const typed of [false, true]) {
+      const f = numberDraftFixture();
+      f.state.draft = { ...f.points[1], id: null, spotId: "p2", pickedSpot: true, zone: "8S",
+        keepZone: true, autoSuggestedSuffix: "-009" };
+      f.ui.register.value = typed ? "087" : "-009";
+      f.api.rememberSeatNumberDraft();
+      if (changedTarget) f.points[1].y += 4;
+      f.reload();
+      const saved = f.api.readSeatNumberDraft();
+      assert.equal(saved.autoSuggestedSuffix, typed ? undefined : "-009");
+      f.api.resumeSeatNumberDraft(saved);
+      assert.equal(Boolean(f.state.draft.needsSelection), changedTarget);
+      assert.equal(f.state.draft.autoSuggestedSuffix, typed ? undefined : "-009");
+      assert.equal(f.ui.register.value, typed ? "087" : "-009");
+    }
+  }
 });
 
 test("draft recovery checks the original number and the destination chair after remote changes", () => {

@@ -100,3 +100,45 @@ test("a captured mouse drag commits once and a canceled touch never commits on l
   send("pointerup", canvas, 70);
   assert.deepEqual(calls, ["move", "save", "move", "discard"]);
 });
+
+test("only a blank tap in ordinary registration dismisses the open number draft", () => {
+  const { view, canvas, send, calls } = gestureMap();
+  const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const state = { mode: "register" }, seatSync = { canEdit: true };
+  view.beginPartDrag = () => null;
+  view.seatTargetAt = () => null;
+  view.pick = runInNewContext(app.slice(app.indexOf("function pickSeatLocation("), app.indexOf("function editSeat(")) +
+    "\npickSeatLocation", { state, seatSync, mapView: view, closeDraft: () => { state.draft = null; },
+    pickLayoutLocation() {}, pickPhotoPoint() {}, previewSpot() {} });
+  function tap(pointer) {
+    send("pointerdown", canvas, 50, 1, pointer);
+    send("pointerup", canvas, 50, 1, pointer);
+  }
+  for (const [draft, pointer] of [[{ id: "registered" }, "mouse"], [{ pickedSpot: true }, "touch"],
+    [{ needsSelection: true }, "touch"]]) {
+    state.draft = draft;
+    tap(pointer);
+    assert.equal(state.draft, null);
+  }
+  const draft = state.draft = { id: "registered" };
+  for (const [key, value] of Object.entries({ busy: true, confirming: true, batch: {}, layoutEdit: {},
+    photoEdit: {}, spotEdit: { mode: "remove" } })) {
+    state[key] = value;
+    tap("touch");
+    assert.equal(state.draft, draft);
+    delete state[key];
+  }
+  for (const pointer of ["mouse", "touch"]) {
+    send("pointerdown", canvas, 50, 1, pointer);
+    send("pointermove", canvas, 90, 1, pointer);
+    send("pointerup", canvas, 90, 1, pointer);
+    assert.equal(state.draft, draft);
+  }
+  send("pointerdown", canvas, 50);
+  send("pointerdown", canvas, 90, 2);
+  send("pointermove", canvas, 115, 2);
+  send("pointerup", canvas, 115, 2);
+  send("pointerup", canvas, 50);
+  assert.equal(state.draft, draft);
+  assert.deepEqual(calls, ["pan", "pan", "pinch"]);
+});

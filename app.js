@@ -567,6 +567,8 @@ function hasActiveEditorTool() {
 function canLeaveSeatDraft() {
   const draft = state.draft;
   if (!draft) return true;
+  if (!draft.original && !draft.keepZone && !draft.needsSelection && !state.confirming &&
+      draft.autoSuggestedSuffix === ui.register.value) return true;
   const original = draft.original;
   return Boolean(original && !state.confirming && !draft.needsSelection && !draft.pickedSpot && original.zone === draft.zone &&
     ui.register.value === original.code.slice(original.zone.length));
@@ -656,7 +658,7 @@ function renderRegister() {
     ui.registerPrefix.replaceChildren(...zones.map(zone => new Option(zone, zone)));
   }
   ui.registerPrefix.value = draft.zone;
-  ui.save.textContent = draft.id ? "저장하기" : "등록하기";
+  ui.save.textContent = draft.id ? "변경 저장" : "저장";
   ui.save.disabled = state.busy || awaitingSpot;
   ui.showDelete.hidden = Boolean(draft.needsSelection) || (!draft.id && !removableSpot(draft));
   ui.showDelete.textContent = draft.id ? "등록 번호 삭제" : "추가한 좌석 점 삭제";
@@ -790,8 +792,8 @@ function focusRegister(pointerType) {
     return;
   }
   ui.register.focus({ preventScroll: true });
-  const end = ui.register.value.length;
-  ui.register.setSelectionRange(end, end);
+  if (state.draft?.autoSuggestedSuffix === ui.register.value) ui.register.select();
+  else ui.register.setSelectionRange(ui.register.value.length, ui.register.value.length);
 }
 
 function clearRegisterMessage() {
@@ -839,7 +841,10 @@ function pickSeatLocation(point, pointerType) {
     return;
   }
   const spot = mapView.seatTargetAt(point);
-  if (!spot) return;
+  if (!spot) {
+    if (state.draft && !state.batch && !state.spotEdit) closeDraft();
+    return;
+  }
   if (state.batch) {
     void registerBatchSpot(spot);
     return;
@@ -859,8 +864,13 @@ function pickSeatLocation(point, pointerType) {
   const createFromDeleted = previous?.createFromDeleted || Boolean(previous?.needsSelection && original && !current);
   const keepZone = Boolean(previous?.id || previous?.keepZone);
   const zone = keepZone ? previous.zone : spot.zone;
-  selectDraft({ id: createFromDeleted ? null : previous?.id ?? null, original, createFromDeleted, pickedSpot: true, spotId, x, y, zone, keepZone },
-    previous ? ui.register.value : "", pointerType);
+  const draft = { id: createFromDeleted ? null : previous?.id ?? null, original, createFromDeleted, pickedSpot: true, spotId, x, y, zone, keepZone };
+  if (!previous || previous.autoSuggestedSuffix === ui.register.value) {
+    draft.autoSuggestedSuffix = suggestedSeatSuffix(zone);
+    selectDraft(draft, draft.autoSuggestedSuffix, pointerType);
+  } else {
+    selectDraft(draft, ui.register.value, pointerType);
+  }
 }
 
 function editSeat(seat) {
@@ -1176,6 +1186,10 @@ ui.clearSearch.addEventListener("click", () => {
 
 function setDraftZone(zone) {
   if (!state.draft || state.busy || state.confirming) return;
+  if (state.draft.autoSuggestedSuffix === ui.register.value && zone !== state.draft.zone) {
+    state.draft.autoSuggestedSuffix = suggestedSeatSuffix(zone);
+    ui.register.value = state.draft.autoSuggestedSuffix;
+  }
   state.draft.zone = zone;
   state.draft.keepZone = true;
   ui.registerPrefix.value = zone;
@@ -1184,6 +1198,7 @@ function setDraftZone(zone) {
 
 function updateRegisterNumber(event) {
   if (event.isComposing || !state.draft || state.busy) return;
+  delete state.draft.autoSuggestedSuffix;
   clearRegisterMessage();
   const value = codeText(ui.register.value);
   const prefix = seatPrefix.exec(value);
@@ -1192,6 +1207,9 @@ function updateRegisterNumber(event) {
   setDraftZone(prefix[1] + prefix[2]);
 }
 
+ui.register.addEventListener("focus", () => {
+  if (state.draft?.autoSuggestedSuffix === ui.register.value) ui.register.select();
+});
 ui.register.addEventListener("input", updateRegisterNumber);
 ui.register.addEventListener("compositionend", updateRegisterNumber);
 ui.registerPrefix.addEventListener("change", () => {
@@ -1260,6 +1278,7 @@ ui.registerForm.addEventListener("submit", async event => {
       showMessage(ui.registerMessage, writeError, "error");
       ui.register.focus();
     } else {
+      if (!draft.id || draft.original?.code !== code) rememberRegisteredNumber(state.floor, code, zone);
       closeDraft(`${code} 좌석을 ${draft.id ? "수정" : "등록"}했습니다.`);
     }
   } catch {

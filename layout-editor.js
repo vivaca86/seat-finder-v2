@@ -1420,7 +1420,7 @@ function bindMapToolbarTouchButtons() {
       forwardedToolbarButton = previous;
     }
   };
-  for (const toolbar of [layoutUI.toolbar, photoUI.tools, moreSummary, layoutUI["quick-group"]]) {
+  for (const toolbar of [layoutUI.toolbar, ui.registerForm, photoUI.tools, moreSummary, layoutUI["quick-group"]]) {
     toolbar.addEventListener("pointerdown", beginTap);
     toolbar.addEventListener("pointercancel", () => { tap = null; });
     toolbar.addEventListener("pointerup", endTap);

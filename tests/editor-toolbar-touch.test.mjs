@@ -7,6 +7,7 @@ const source = readFileSync(new URL("../layout-editor.js", import.meta.url), "ut
 
 function toolbarFixture(maxTouchPoints = 0) {
   const toolbar = new EventTarget();
+  const registerForm = new EventTarget();
   const summary = new EventTarget();
   const quickGroup = new EventTarget();
   quickGroup.closest = () => quickGroup;
@@ -23,20 +24,44 @@ function toolbarFixture(maxTouchPoints = 0) {
       addEventListener: (type, handler) => { documentEvents[type] = handler; },
       elementFromPoint: () => hit
     },
-    photoUI: { tools: new EventTarget() }, performance: { now: () => 10 },
+    ui: { registerForm }, photoUI: { tools: new EventTarget() }, performance: { now: () => 10 },
     matchMedia: () => ({ matches: true }), navigator: { maxTouchPoints }
   });
-  const pointer = (type, pointerType, extras = {}, surface = toolbar) => {
+  const pointer = (type, pointerType, extras = {}, surface = toolbar, target = surface === toolbar ? button : surface) => {
     const event = Object.assign(new Event(type), {
       pointerType, pointerId: 1, isPrimary: true, button: 0, clientX: 30, clientY: 40, ...extras
     });
-    hit = surface === toolbar ? button : surface;
+    hit = target;
     Object.defineProperty(event, "target", { value: hit });
     if (type === "pointerdown") documentEvents.pointerdown(event);
     surface.dispatchEvent(event);
   };
-  return { button, summary, quickGroup, isTouch, pointer, documentEvents };
+  return { button, summary, quickGroup, registerForm, isTouch, pointer, documentEvents };
 }
+
+test("after panning, one tap saves or cancels the seat form once even when the native click targets the other button", () => {
+  const { registerForm, pointer, documentEvents } = toolbarFixture();
+  const activations = [];
+  function control(name) {
+    return { closest() { return this; }, contains(node) { return node === this; }, click() { activations.push(name); } };
+  }
+  const save = control("save"), cancel = control("cancel");
+  for (const [button, afterReflow] of [[save, cancel], [cancel, save]]) {
+    documentEvents.pointerdown({}); // Preceding gesture on the map.
+    pointer("pointerdown", "touch", {}, registerForm, button);
+    pointer("pointerup", "touch", {}, registerForm, button);
+    let prevented = false;
+    documentEvents.click({ isTrusted: true, detail: 1, target: afterReflow,
+      preventDefault() { prevented = true; }, stopImmediatePropagation() {} });
+    if (!prevented) afterReflow.click();
+  }
+  assert.deepEqual(activations, ["save", "cancel"]);
+  const input = { closest: () => null };
+  pointer("pointerdown", "touch", {}, registerForm, input);
+  pointer("pointerup", "touch", {}, registerForm, input);
+  documentEvents.click({ isTrusted: true, detail: 1, target: input,
+    preventDefault() { assert.fail("a tap on the number field must keep its native activation"); } });
+});
 
 test("a touch on the mobile selection header groups once even when the shortcut disappears on save", () => {
   const { quickGroup, pointer, documentEvents } = toolbarFixture();

@@ -50,7 +50,7 @@ function fixture() {
       if (failure === "after-commit") throw Error("응답 연결이 끊어졌습니다.");
       return { ...result, record: { revision: server.revision } };
     },
-    renderRegister: noop, renderRegistered: noop, renderPins: noop, showMessage: noop,
+    renderRegister: noop, renderRegistered: noop, renderPins: noop, showMessage: noop, rememberRegisteredNumber: noop,
     setBusy: b => { state.busy = b; }, hasActiveEditorTool: () => Boolean(state.batch)
   });
   const start = () => { get("batch-list").value = "11\n12\n13"; api.start(); };

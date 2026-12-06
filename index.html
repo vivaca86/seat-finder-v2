@@ -18,14 +18,14 @@
   <script defer src="assets/floor-worktops.js"></script>
   <script defer src="map-view.js?v=edit-safety-1"></script>
   <script defer src="desk-groups.js?v=mobile-resume-1"></script>
-  <script defer src="layout-editor.js?v=quick-group-1"></script>
+  <script defer src="layout-editor.js?v=number-default-1"></script>
   <script defer src="seat-sync.js?v=mobile-resume-1"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
-  <script defer src="batch-entry.js?v=next-number-1"></script>
+  <script defer src="batch-entry.js?v=number-default-1"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
-  <script defer src="seat-number-draft.js?v=mobile-resume-1"></script>
-  <script defer src="seat-inspector.js?v=mobile-resume-1"></script>
-  <script defer src="app.js?v=mobile-resume-1"></script>
+  <script defer src="seat-number-draft.js?v=number-default-1"></script>
+  <script defer src="seat-inspector.js?v=number-default-1"></script>
+  <script defer src="app.js?v=number-default-1"></script>
 </head>
 <body data-mode="find">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -103,7 +103,7 @@
         <div class="editor-controls">
           <h2 id="map-title" hidden>좌석 점 추가</h2>
           <strong id="map-seat-code" class="sr-only" aria-live="polite" hidden></strong>
-          <p id="editor-seat-guide" class="editor-guide" hidden>도면에서 좌석 점을 눌러 번호를 등록하세요.</p>
+          <p id="editor-seat-guide" class="editor-guide" hidden>빈 의자를 누르고 추천 번호를 확인한 뒤 저장하세요.</p>
           <div class="map-header-actions">
             <button type="button" class="button button-outline map-action" id="batch-open" aria-haspopup="dialog" hidden>연속 등록</button>
             <div class="map-spot-actions" id="spot-actions" role="group" aria-label="선택한 좌석 점" hidden>
@@ -201,7 +201,7 @@
                 <input id="register-code" type="text" placeholder="예: -012" maxlength="48" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="done" aria-describedby="register-message">
               </div>
               <div class="form-actions">
-                <button type="submit" class="button button-primary" id="save-seat">등록하기</button>
+                <button type="submit" class="button button-primary" id="save-seat">저장</button>
                 <button type="button" class="button button-outline" id="cancel-edit">취소</button>
               </div>
               <button type="button" class="text-button delete-link" id="show-delete" hidden>좌석 삭제</button>

@@ -54,6 +54,7 @@ function rememberBatchDraft(batch) {
 }
 
 function advanceBatch(batch, revision, registration) {
+  if (registration) rememberRegisteredNumber(batch.floor, registration.code, registration.zone);
   batch.last = revision ? { index: batch.index, revision } : null;
   if (batch.mode === "sequence") {
     const { code, zone } = registration;
