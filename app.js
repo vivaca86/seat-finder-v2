@@ -34,6 +34,7 @@ const state = {
   spotEdit: null, layoutEdit: null, batch: null, photoEdit: null, objects: null, groups: [], confirming: false, busy: false
 };
 const smallScreen = window.matchMedia("(max-width: 760px)");
+const mobileLayoutScreen = window.matchMedia("(max-width: 760px), (hover: none) and (pointer: coarse)");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let pendingSeatSearch = null;
 let pendingFindAddress = null;
@@ -1347,6 +1348,9 @@ bindSeatInspector();
 bindLayoutEditor();
 bindBatchEntry();
 bindPhotoReview();
+mobileLayoutScreen.addEventListener("change", () => {
+  if (state.layoutEdit) renderLayoutDrawing();
+});
 window.addEventListener("popstate", restoreFindAddress);
 window.addEventListener("online", renderFindConnection);
 window.addEventListener("offline", () => {

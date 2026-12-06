@@ -75,6 +75,61 @@ function selectionName(items) {
   return label ? `${kind} · ${label}` : kind;
 }
 
+function mobileLayoutHint(edit, items, placement) {
+  if (!edit) return null;
+  const { action, properties, selected = [] } = edit;
+  if (action === "add") {
+    if (edit.rearShape) {
+      const mode = worktopModes[edit.rearShape];
+      if (!mode) return null;
+      const end = mode.joints[0] === 2;
+      const detail = placement?.object ? "선택한 가장자리에 추가" : end ? "붙일 책상 끝 선택" : "붙일 책상 뒷변 선택";
+      return { subject: mode.label, detail, kind: "item" };
+    }
+    const kind = edit.adding;
+    if (!floorKinds[kind]) return null;
+    const subject = `새 ${floorKinds[kind].label}`;
+    if (kind === "desk") {
+      const detail = edit.edgeFit ? "의자와 함께 모서리 맞춤" : "의자 1개 함께 추가";
+      return { subject, detail, kind };
+    }
+    return { subject, detail: placement?.items?.length ? "선택한 위치에 추가" : "놓을 위치 선택", kind: kind === "seat" ? "seat" : "item" };
+  }
+  if (!selected.length || !items.length || (action && action !== "move" && action !== "remove")) return null;
+  let operation = "선택";
+  if (action === "remove") operation = "삭제";
+  else if (edit.edgeFit && (action || properties)) operation = "모서리 맞춤";
+  else if (action === "move") operation = "이동";
+  else if (properties) {
+    if (properties.flipped) operation = "좌우 반전";
+    else if (properties.groupId || properties.quick || properties.rotation !== properties.original.rotation) operation = "회전";
+    else operation = "속성 편집";
+  }
+  if (selected.length > 1) {
+    const group = selectedDeskGroup(selected.map(ref => ({ ref })));
+    let furniture = 0, chairs = 0, facilities = 0;
+    for (const { object } of items) {
+      if (object.kind === "seat" || object.kind === "chair") chairs++;
+      else if (groupFurniture.has(object.kind) || object.kind === "sofa") furniture++;
+      else facilities++;
+    }
+    const counts = [furniture && `가구 ${furniture}개`, chairs && `의자 ${chairs}개`, facilities && `시설 ${facilities}개`].filter(Boolean);
+    return { subject: group ? "책상 묶음" : "여러 요소", detail: `${counts.join(" · ")} ${operation}`, kind: "group" };
+  }
+  const [ref] = selected;
+  const item = items.find(item => item.ref?.id === ref.id && item.ref.kind === ref.kind);
+  if (!item) return null;
+  const { object } = item;
+  const desk = items.find(item => item.object.kind === "desk");
+  const chair = items.find(item => item.object.kind === "seat");
+  const codes = chair?.seats?.seats ?? [];
+  const subject = codes[0]?.code || object.label || (object.kind === "cabinet" && cabinetShapeLabel(object)) || floorKinds[object.kind].label;
+  const detail = desk && chair ? `책상과 의자 함께 ${operation}` :
+    `${object.kind === "seat" ? "의자만" : object.kind === "desk" ? "책상만" : "단독"} ${operation}`;
+  return { subject: codes.length > 1 ? `${subject} 외 ${codes.length - 1}석` : subject,
+    detail, kind: ref.kind === "seat" || ref.kind === "desk" ? ref.kind : "item" };
+}
+
 function withWorkstationSeats(layout, selection) {
   const ids = new Set(selection.filter(i => i.object.kind === "desk" && i.object.spotId).map(i => i.object.spotId));
   for (const item of selection) ids.delete(item.seats?.spot?.id);
@@ -336,32 +391,44 @@ function visibleLayoutPlacement() {
   return null;
 }
 
+function mobileLayoutTargetItems(edit, selection, placement, layout) {
+  if (placement) return placement.items;
+  if (edit.action === "add") return [];
+  if (edit.action === "remove") return withWorkstationSeats(layout, selection);
+  return movingLayoutItems(layout, selection);
+}
+
 function layoutPainting(placement) {
   const edit = state.layoutEdit;
   const parts = activeFloorParts();
+  const selected = !placement && edit ? selectedLayoutItems() : [];
+  const mobileScope = edit && mobileLayoutScreen.matches ? mobileLayoutTargetItems(edit, selected, placement, state) : null;
   if (placement) {
     const objects = placement.items.filter(item => item.object.kind !== "seat");
     const changes = new Map(objects.filter(item => item.ref).map(item => [item.ref.id, item.object]));
     const linked = new Set(objects.map(item => item.object.spotId).filter(Boolean));
     return {
       parts: parts.map(part => changes.get(part.id) ?? part).concat(objects.filter(item => !item.ref).map(item => item.object)),
-      selection: placement.items.filter(item => !linked.has(item.newSpotId ?? item.seats?.spot?.id)).map(item => item.object),
+      selection: (mobileScope ?? placement.items.filter(item => !linked.has(item.newSpotId ?? item.seats?.spot?.id))).map(item => item.object),
+      mobileScope,
       rotationPart: !state.busy && seatSync.canEdit && !edit.edgeFit ? placement.anchor : null,
       seam: placement.seam
     };
   }
-  const selection = edit ? selectedLayoutItems().map(item => item.object) : [];
+  if (mobileScope) return { parts, selection: mobileScope.map(item => item.object), mobileScope };
+  const selection = selected.map(item => item.object);
   const review = edit?.action === "remove" ? edit.review : state.spotEdit?.removal ?? (state.confirming ? state.draft?.removal : null);
   if (review?.deskIds.length) selection.push(...parts.filter(part => review.deskIds.includes(part.id)));
-  return { parts, selection };
+  return { parts, selection, mobileScope };
 }
 
 function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
-  const { parts, selection, rotationPart, seam } = layoutPainting(placement);
+  const { parts, selection, mobileScope, rotationPart, seam } = layoutPainting(placement);
   const edit = state.layoutEdit;
   const availableEdges = availableWorkstationEdges(edit);
   const joinedEdges = placement?.seams ?? (seam ? [seam] : []);
-  mapView.setFloorParts(parts, selection, [], rotationPart, joinedEdges, availableEdges);
+  mapView.setFloorParts(parts, selection, [], rotationPart, joinedEdges, availableEdges, mobileScope);
+  renderMobileLayoutScope(mobileScope ?? [], mobileScope ? placement : null);
   if (!edit || edit.dragging) return;
   const placing = edit.action === "move" || edit.action === "add";
   const rear = addingRearWorktop(edit);

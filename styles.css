@@ -337,6 +337,22 @@ body {
 .brand svg { width: 33px; height: 33px; }
 .brand h1 { font-size: 21px; font-weight: 750; letter-spacing: -.065em; }
 .toolbar-title { padding-left: 18px; border-left: 1px solid #475063; font-size: 14px; color: #c8d0df; font-weight: 600; }
+.site-header:has(.layout-selection-hint:not([hidden])) :is(.brand, .toolbar-title) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+.layout-selection-hint { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+.layout-hint-icon {
+  flex: none; width: 30px; height: 30px; display: grid; place-items: center;
+  border: 1px solid #566ba1; border-radius: 8px; color: #d8e3ff; background: #2b395b;
+}
+.layout-hint-copy { min-width: 0; }
+.layout-hint-title { display: flex; align-items: baseline; gap: 6px; }
+#layout-hint-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 1.2; }
+#layout-hint-detail { display: block; color: #d1dbed; font-size: 12px; line-height: 1.35; word-break: keep-all; }
+#layout-hint-blocked { flex: none; font-size: 11px; font-weight: 650; color: #ffb9ac; }
+.layout-selection-hint:has(#layout-hint-blocked:not([hidden])) .layout-hint-icon {
+  border-color: #a2625b; color: #ffd1c8; background: #4e3236;
+}
 .header-actions { margin-left: auto; flex: none; }
 .header-action {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -464,6 +480,7 @@ body[data-mode="find"]:not(.has-inspected-seat) .seat-location { margin: 0; }
 #registered-panel summary::-webkit-details-marker { display: none; }
 body[data-mode="register"] .sheet-heading { display: none; }
 body[data-mode="register"].has-layout-selection:not(.editor-task-active) .sheet-heading { display: block; margin: 0; padding: 0; border: 0; }
+body.is-layout-editing:has(#layout-selection-hint:not([hidden])) :is(.sheet-heading, #layout-selection-label) { display: none; }
 body[data-mode="register"] .sheet-heading :is(.seat-context, #app-overview, .seat-location) { display: none; }
 body[data-mode="register"] .seat-identity { margin: 6px 0 12px; }
 body[data-mode="register"] #app-seat-title { font-size: 20px; }

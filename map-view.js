@@ -164,13 +164,14 @@ class MapView {
     this.requestDraw();
   }
 
-  setFloorParts(parts, selection, preview, rotationPart, joinedEdges = [], availableEdges = null) {
+  setFloorParts(parts, selection, preview, rotationPart, joinedEdges = [], availableEdges = null, mobileScope = null) {
     this.parts = parts;
     this.partSelection = selection;
     this.partPreview = preview;
     this.rotationPart = rotationPart;
     this.joinedEdges = joinedEdges;
     this.availableEdges = availableEdges;
+    this.mobileScope = mobileScope;
     if (!rotationPart) this.rotationHandle.hidden = true;
     this.requestDraw();
   }
@@ -796,7 +797,7 @@ class MapView {
       }
     }
     const desks = this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview,
-      { activeSpotId: this.activeSpotId, boardScale: this.boardScale, viewport: this.visibleBoard() });
+      { activeSpotId: this.activeSpotId, boardScale: this.boardScale, viewport: this.visibleBoard(), mobileScope: this.mobileScope });
     if (this.joinedEdges?.length && !this.availableEdges) {
       ctx.beginPath();
       for (const seam of this.joinedEdges) {

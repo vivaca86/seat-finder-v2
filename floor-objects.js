@@ -352,6 +352,43 @@ function outlinePart(ctx, part, draft) {
   ctx.restore();
 }
 
+function outlineMobileLayoutItem(ctx, part, chairDesk, boardScale) {
+  ctx.save();
+  ctx.translate(part.x, part.y);
+  ctx.rotate((chairDesk ?? part).rotation * Math.PI / 180);
+  // Construct the path in the object's own frame, then stroke in board units
+  // so the outline stays equally readable on small and sheared workstations.
+  ctx.save();
+  if (chairDesk) {
+    useProfileFrame(ctx, profileFrame(chairDesk), true);
+    ctx.beginPath();
+    ctx.roundRect(-.225, -.225, .45, .475, .085);
+  } else if (Object.hasOwn(deskProfiles, part.shape)) {
+    useProfileFrame(ctx, profileFrame(part));
+    outlineWorktop(ctx, part.shape);
+  } else if (part.kind === "door") {
+    const x = -part.width / 2, y = part.height / 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.ellipse(x, y, part.width, part.height, 0, -Math.PI / 2, 0);
+    ctx.closePath();
+  } else {
+    partPath(ctx, part.kind === "pillar" ? { ...part, shape: "oval" } : part, Math.min(2, part.height / 2));
+  }
+  ctx.restore();
+  const pixels = Math.max(1.5, Math.min(2.5, boardScale * .8));
+  ctx.lineJoin = "round";
+  ctx.fillStyle = "#284ee81a";
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = (pixels + 2) / boardScale;
+  ctx.stroke();
+  ctx.strokeStyle = planInk.edit;
+  ctx.lineWidth = pixels / boardScale;
+  ctx.stroke();
+  ctx.restore();
+}
+
 function isLayoutPart(object) {
   return object && typeof object.id === "string" && Object.hasOwn(floorKinds, object.kind) && object.kind !== "seat" &&
     [object.x, object.y, object.width, object.height, object.rotation].every(Number.isFinite) &&
@@ -400,7 +437,7 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
     return floorPart("seat", x, y, ...floorKinds.seat.size);
   }
 
-  function draw(ctx, seatPoints, parts = objects, selection = [], preview = [], { activeSpotId, boardScale = 1, viewport } = {}) {
+  function draw(ctx, seatPoints, parts = objects, selection = [], preview = [], { activeSpotId, boardScale = 1, viewport, mobileScope } = {}) {
     ctx.save();
     ctx.translate(frame.x, frame.y);
     ctx.scale(unitX, unitY);
@@ -414,19 +451,20 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
     ctx.clip();
     const ordered = [...parts].sort((a, b) => floorKinds[a.kind].layer - floorKinds[b.kind].layer);
     const selectedDesks = new Set(selection.filter(part => part.kind === "desk").map(part => part.id));
+    const selectedSpots = mobileScope && new Set(mobileScope.filter(item => item.object.kind === "seat").map(item => item.newSpotId ?? item.seats?.spot?.id));
     const desks = new Map();
     const visible = (p, margin) => !viewport || (p.x + margin >= viewport.left && p.x - margin <= viewport.right &&
       p.y + margin >= viewport.top && p.y - margin <= viewport.bottom);
     for (const object of ordered) {
       if (object.shape === "joined-workstation" && object.spotId) desks.set(object.spotId, object);
       if (!visible(object, (object.width + object.height) / 2 + 1)) continue;
-      const active = selectedDesks.has(object.id) || Boolean(object.spotId && object.spotId === activeSpotId);
+      const active = selectedDesks.has(object.id) || Boolean(!mobileScope && object.spotId && object.spotId === activeSpotId);
       paintFloorPart(ctx, object, active);
     }
     for (const spot of seatPoints) {
       const seat = seatPart(spot), desk = desks.get(spot.id);
       if (!visible(seat, desk ? Math.max(desk.width, desk.height) : 5)) continue;
-      const active = spot.id === activeSpotId || (desk && selectedDesks.has(desk.id));
+      const active = selectedSpots ? selectedSpots.has(spot.id) : spot.id === activeSpotId || (desk && selectedDesks.has(desk.id));
       if (desk) paintWorkstationChair(ctx, seat, desk, active);
       else paintFloorPart(ctx, seat, active);
     }
@@ -435,7 +473,16 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
         paintFloorLabel(ctx, object, boardScale);
       }
     }
-    for (const object of selection) outlinePart(ctx, object, false);
+    if (mobileScope) {
+      for (const item of mobileScope) {
+        const part = item.object;
+        if (!visible(part, (part.width + part.height) / 2 + 5)) continue;
+        const desk = part.kind === "seat" ? desks.get(item.newSpotId ?? item.seats?.spot?.id) : null;
+        outlineMobileLayoutItem(ctx, part, desk, boardScale);
+      }
+    } else {
+      for (const object of selection) outlinePart(ctx, object, false);
+    }
     if (preview.length) {
       ctx.save();
       ctx.globalAlpha = .76;

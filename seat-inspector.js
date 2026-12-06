@@ -6,6 +6,30 @@ const inspector = Object.fromEntries([
 let sheetExpanded = false;
 let pendingSeatEdit = null;
 
+const scopeHint = Object.fromEntries(["selection-hint", "hint-subject", "hint-detail", "hint-symbol", "hint-blocked"]
+  .map(key => [key, document.getElementById(`layout-${key}`)]));
+const scopeSymbols = { desk: "workstation", seat: "pin", group: "floor", item: "selection" };
+
+function renderMobileLayoutScope(items, placement) {
+  const hint = scopeHint["selection-hint"];
+  if (!hint) return;
+  const summary = mobileLayoutScreen.matches && state.mode === "register" && state.layoutEdit &&
+    mobileLayoutHint(state.layoutEdit, items, placement);
+  if (!summary) {
+    if (!hint.hidden) hint.hidden = true;
+    return;
+  }
+  const blocked = Boolean(placement?.error);
+  const symbol = `#i-${blocked ? "blocked" : scopeSymbols[summary.kind]}`;
+  // Drag and snap previews repaint frequently. Announce only a change in scope or validity.
+  if (hint.hidden) hint.hidden = false;
+  const subject = scopeHint["hint-subject"], detail = scopeHint["hint-detail"];
+  if (subject.textContent !== summary.subject) subject.textContent = summary.subject;
+  if (detail.textContent !== summary.detail) detail.textContent = summary.detail;
+  if (scopeHint["hint-blocked"].hidden === blocked) scopeHint["hint-blocked"].hidden = !blocked;
+  if (scopeHint["hint-symbol"].getAttribute("href") !== symbol) scopeHint["hint-symbol"].setAttribute("href", symbol);
+}
+
 function locateSeat(seat, { fillInput = true, showWholeFloor = true } = {}) {
   pendingSeatSearch = null;
   state.selectedId = seat.id;
