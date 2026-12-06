@@ -36,6 +36,9 @@ test("the chosen chair or desk keeps its seat number and only names items in the
   assert.equal(summary([desk], [desk], { action: "move" }).detail, "책상만 이동");
   assert.equal(summary([desk], [desk, chair], { edgeFit: {}, action: "move" }).detail, "책상과 의자 함께 모서리 맞춤");
   assert.equal(summary([end], [end]).detail, "단독 선택");
+  assert.deepEqual(summary([chair], [chair], { action: "remove", review: { seats: [{ code: "8N49" }], deskIds: ["desk"] } }),
+    { subject: "8N49", detail: "의자·번호 삭제 · 책상 연결 해제", kind: "seat" });
+  assert.equal(summary([chair], [chair], { action: "remove", review: { seats: [], deskIds: ["desk"] } }).detail, "의자 삭제 · 책상 연결 해제");
 });
 
 test("group counts match the affected items, including a linked chair that was absent from the selected group", () => {

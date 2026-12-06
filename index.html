@@ -7,24 +7,25 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=mobile-scope-1">
+  <link rel="stylesheet" href="styles.css?v=edit-safety-1">
   <script defer src="workstations.js?v=end-worktops-1"></script>
-  <script defer src="desk-placement.js?v=ux-review-1"></script>
+  <script defer src="desk-placement.js?v=edit-safety-1"></script>
   <script defer src="floor-objects.js?v=mobile-scope-1"></script>
   <script defer src="floor-layouts.js?v=lobby-guide-1"></script>
   <script defer src="floor-plan.js?v=lobby-guide-1"></script>
   <script defer src="seat-spots.js?v=touch-edit-2"></script>
   <script defer src="assets/floor-chairs.js"></script>
   <script defer src="assets/floor-worktops.js"></script>
-  <script defer src="map-view.js?v=mobile-scope-1"></script>
+  <script defer src="map-view.js?v=edit-safety-1"></script>
   <script defer src="desk-groups.js?v=ux-review-1"></script>
-  <script defer src="layout-editor.js?v=mobile-scope-1"></script>
-  <script defer src="seat-sync.js?v=ux-review-1"></script>
+  <script defer src="layout-editor.js?v=edit-safety-1"></script>
+  <script defer src="seat-sync.js?v=edit-safety-1"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
   <script defer src="batch-entry.js"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
-  <script defer src="seat-inspector.js?v=mobile-scope-1"></script>
-  <script defer src="app.js?v=mobile-scope-1"></script>
+  <script defer src="seat-number-draft.js?v=edit-safety-1"></script>
+  <script defer src="seat-inspector.js?v=edit-safety-1"></script>
+  <script defer src="app.js?v=edit-safety-1"></script>
 </head>
 <body data-mode="find">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -300,6 +301,10 @@
     <form id="editor-form" novalidate hidden>
       <label class="sr-only" for="editor-password">비밀번호</label>
       <input id="editor-password" type="password" inputmode="numeric" placeholder="비밀번호 입력" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" aria-describedby="editor-message" required autofocus>
+      <div id="editor-draft-option" hidden>
+        <label><input type="checkbox" id="editor-draft-resume" checked><span id="editor-draft-label"></span></label>
+        <small>체크를 풀고 편집을 시작하면 초안이 지워집니다.</small>
+      </div>
       <p class="field-message" id="editor-message" role="status" hidden></p>
       <div class="form-actions">
         <button type="submit" class="button button-primary" id="editor-submit" disabled>편집 시작</button>

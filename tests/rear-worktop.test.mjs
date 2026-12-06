@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
@@ -30,10 +31,10 @@ const identity = ({ x, y }) => ({ x, y });
 const plan = { toBoard: identity, fromBoard: identity, floorZone: () => "8N",
   seatPart: spot => ({ kind: "seat", ...identity(spot), width: 6, height: 5, rotation: 0 }) };
 const { fit, geom, overlaps, neighbor, rearFootprintAt, workstationFromMatrix, mirrorWorktop,
-  layoutPlacement, selectedLayoutItems, storeLayoutPlacement, newSpotPlacementError } = runInNewContext(sources.join("\n") +
+  layoutPlacement, propertyPlacement, updateLayoutObjects, selectedLayoutItems, storeLayoutPlacement, newSpotPlacementError } = runInNewContext(sources.join("\n") +
   "\n({ fit: rearWorktopPlacement, geom: deskGeometry, overlaps: deskOutlinesOverlap, neighbor: joinedNeighbor, rearFootprintAt," +
-  "workstationFromMatrix, mirrorWorktop, layoutPlacement, selectedLayoutItems, storeLayoutPlacement, newSpotPlacementError })",
-{ DOMMatrix: Matrix, document: { getElementById: () => null }, mapView: { plan },
+  "workstationFromMatrix, mirrorWorktop, layoutPlacement, propertyPlacement, updateLayoutObjects, selectedLayoutItems, storeLayoutPlacement, newSpotPlacementError })",
+{ DOMMatrix: Matrix, document: { getElementById: () => null }, mapView: { plan }, crypto: { randomUUID },
   allSeatSpots: layout => layout.customSpots, claimedSpotId: seat => seat.spotId,
   spotAlreadyMarked: (point, seats, spots) => [...seats, ...spots].some(p => Math.hypot(p.x - point.x, p.y - point.y) < .01) });
 const desk = Object.freeze({ id: "a", kind: "desk", shape: "joined-workstation",
@@ -227,4 +228,77 @@ test("desk and standalone seat placement respect fixed facilities but allow room
   floor.objects = [{ ...fixed, kind: "table", width: 40, height: 40, shape: "oval", rotation: 0 }];
   assert.equal(newSpotPlacementError({ x: 279, y: 279 }, floor), "");
   assert.ok(newSpotPlacementError({ x: 280.5, y: 260 }, floor));
+});
+
+test("resizing the short-end cabinet uses the same footprint in the preview and save", () => {
+  const cabinet = { ...fit(desk, 2, "desk-end-single", base).object, id: "end" };
+  const floor = { objects: [desk, cabinet], seats: [], customSpots: [] };
+  const edit = { selected: [{ id: cabinet.id, kind: cabinet.kind }], properties: {} };
+  const selected = selectedLayoutItems(floor, edit.selected);
+  const enlarge = { height: cabinet.height + 8 };
+  const before = structuredClone(floor);
+  const { error } = propertyPlacement(floor, selected, enlarge, edit);
+  assert.match(error, /겹칩니다/);
+  assert.equal(updateLayoutObjects(floor, edit, "resize", enlarge).error, error);
+  assert.deepEqual(floor, before);
+  const shrink = { height: cabinet.height * .8 };
+  assert.equal(propertyPlacement(floor, selected, shrink, edit).error, "");
+  assert.equal(updateLayoutObjects(floor, edit, "resize", shrink).error, undefined);
+  assert.equal(floor.objects[1].height, shrink.height);
+});
+
+test("waiting for the first edge is neutral feedback, but cannot commit a placement", () => {
+  const floor = { objects: [desk], customSpots: [], seats: [] };
+  const edit = { selected: [{ id: desk.id, kind: desk.kind }], properties: {}, edgeFit: { choice: 0 } };
+  const selection = selectedLayoutItems(floor, edit.selected);
+  const pending = propertyPlacement(floor, selection, {}, edit);
+  assert.equal(pending.awaitingEdge, true);
+  assert.equal(updateLayoutObjects(floor, edit, "resize", {}).error, pending.error);
+  edit.edgeFit = { choice: 0, targetId: undefined, point: null }; // An actual tap in empty space.
+  const missed = propertyPlacement(floor, selection, {}, edit);
+  assert.equal(missed.awaitingEdge, false);
+  assert.ok(missed.error);
+});
+
+test("ordinary and curved desks keep a stationary registered chair out of a rotation or conversion preview", () => {
+  for (const shape of ["", "curved-workstation"]) {
+    const spot = { ...geom(desk).chair, id: desk.spotId };
+    const floor = { objects: [desk], customSpots: [spot], seats: [{ id: "registered", code: "8N49", spotId: spot.id, ...identity(spot) }] };
+    const edit = { selected: [{ id: desk.id, kind: desk.kind }], properties: {} };
+    for (const changes of [{ shape, width: 7, height: 3 }, { rotation: 147 }]) {
+      const selection = selectedLayoutItems(floor, edit.selected);
+      const placed = propertyPlacement(floor, selection, changes, edit);
+      assert.equal(placed.error, "");
+      assert.deepEqual(Array.from(placed.items, item => item.object.kind), ["desk"]);
+      const before = JSON.stringify([floor.customSpots, floor.seats]);
+      assert.equal(updateLayoutObjects(floor, edit, "resize", changes).error, undefined);
+      assert.equal(JSON.stringify([floor.customSpots, floor.seats]), before);
+    }
+  }
+});
+
+test("the concave face of a curved desk remains available to a stationary seat when resizing", () => {
+  const curved = { ...desk, shape: "curved-workstation", width: 28, height: 16, rotation: 0, deskEnds: [0, 0] };
+  const spot = { id: desk.spotId, x: curved.x + 1, y: curved.y + 7 };
+  const floor = { objects: [curved], customSpots: [spot], seats: [] };
+  const edit = { selected: [{ id: desk.id, kind: desk.kind }], properties: {} };
+  const selection = selectedLayoutItems(floor, edit.selected);
+  assert.equal(propertyPlacement(floor, selection, { width: 29 }, edit).error, "");
+  assert.match(propertyPlacement(floor, selection, { height: 35 }, edit).error, /겹칩니다/);
+});
+
+test("editing a room containing desks is allowed and an older registration stays selected after moving", () => {
+  const room = { id: "room", kind: "room", width: 80, height: 60, x: desk.x, y: desk.y, rotation: 0 };
+  const legacy = { id: "legacy", code: "8N91", x: 100, y: 100, zone: "8N" };
+  const floor = { objects: [desk, room], groups: [], customSpots: [], removedSpotIds: [], seats: [legacy] };
+  const roomEdit = { selected: [{ kind: "room", id: "room" }], properties: {} };
+  assert.equal(updateLayoutObjects(floor, roomEdit, "resize", { height: 70, label: "회의실" }).error, undefined);
+  assert.equal(floor.objects[1].label, "회의실");
+  const ref = { id: legacy.id, kind: "seat", legacySeatId: legacy.id };
+  const move = { selected: [ref], action: "move", point: { x: 91, y: 80 }, snapDistance: 0 };
+  const { selected } = updateLayoutObjects(floor, move, "move");
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].id, floor.seats[0].spotId);
+  assert.equal(selected[0].legacySeatId, undefined);
+  assert.equal(selectedLayoutItems(floor, selected)[0].seats.seats[0].code, legacy.code);
 });

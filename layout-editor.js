@@ -34,7 +34,49 @@ function activeFloorParts(layout = state) {
 
 function resetLayoutEditor() {
   state.layoutEdit = { selected: [], region: false, individual: true, action: null, point: null, properties: false };
+  rememberLayoutSelection(state.layoutEdit, []);
   showMessage(layoutUI.message, "");
+}
+
+function layoutSelectionGroups(edit) {
+  const items = edit.selected.map(ref => ({ ref }));
+  if (!edit.individual) return groupsForSelection(state.groups, items);
+  // An exact region selection also exposes the group's rotate and move tools.
+  const group = selectedDeskGroup(items);
+  return group ? [group] : [];
+}
+
+function rememberLayoutSelection(edit, refs) {
+  edit.selected = refs;
+  edit.selectionRevision = seatSync.records.get(state.floor)?.revision ?? 0;
+  edit.selectionGroups = layoutSelectionGroups(edit);
+}
+
+function endLayoutPreview(edit) {
+  Object.assign(edit, { action: null, properties: false, point: null, hoverPoint: null, edgeFit: null,
+    dragging: false, grabOrigin: null, grabbedId: null, rearTarget: null, baseRevision: undefined });
+}
+
+function reconcileLayoutSelection(edit) {
+  if (!edit || edit.saving) return "";
+  const revision = seatSync.records.get(state.floor)?.revision ?? 0;
+  const stalePreview = (edit.action || edit.properties) && edit.baseRevision !== revision;
+  if (!stalePreview && edit.selectionRevision === revision) return "";
+  const groups = layoutSelectionGroups(edit);
+  const reviewed = edit.selectionGroups ?? [];
+  const changedGroup = groups.length !== reviewed.length || groups.some(group =>
+    !reviewed.some(old => old.id === group.id && sameGroupMembers(old, group)));
+  const removed = edit.selected.length !== selectedLayoutItems(state, edit.selected).length;
+  edit.selectionRevision = revision;
+  if (changedGroup || removed) {
+    endLayoutPreview(edit);
+    rememberLayoutSelection(edit, []);
+    return changedGroup ? "묶음 구성이 변경되었습니다. 도면에서 묶음을 다시 선택하세요." :
+      "선택한 요소가 삭제되었습니다. 도면에서 다시 선택하세요.";
+  }
+  if (!stalePreview) return "";
+  endLayoutPreview(edit);
+  return "다른 편집에서 이 층의 도면을 변경해 미리보기를 닫았습니다. 최신 도면에서 다시 편집하세요.";
 }
 
 function layoutItems(layout) {
@@ -122,10 +164,15 @@ function mobileLayoutHint(edit, items, placement) {
   const { object } = item;
   const desk = items.find(item => item.object.kind === "desk");
   const chair = items.find(item => item.object.kind === "seat");
-  const codes = chair?.seats?.seats ?? [];
+  const codes = chair?.seats?.seats ?? (object.kind === "desk" && object.spotId ?
+    state.seats.filter(seat => seat.spotId === object.spotId) : []);
   const subject = codes[0]?.code || object.label || (object.kind === "cabinet" && cabinetShapeLabel(object)) || floorKinds[object.kind].label;
-  const detail = desk && chair ? `책상과 의자 함께 ${operation}` :
+  let detail = desk && chair ? `책상과 의자 함께 ${operation}` :
     `${object.kind === "seat" ? "의자만" : object.kind === "desk" ? "책상만" : "단독"} ${operation}`;
+  if (action === "remove" && object.kind === "seat") {
+    detail = edit.review?.seats.length ? "의자·번호 삭제" : "의자 삭제";
+    if (edit.review?.deskIds.length) detail += " · 책상 연결 해제";
+  }
   return { subject: codes.length > 1 ? `${subject} 외 ${codes.length - 1}석` : subject,
     detail, kind: ref.kind === "seat" || ref.kind === "desk" ? ref.kind : "item" };
 }
@@ -155,7 +202,7 @@ function layoutPlacementPoint(edit) {
 
 function fitChosenEdge(items, edit, scene, validate, flipped, allowReframe = true) {
   const { targetId, point, choice } = edit.edgeFit;
-  if (!targetId) return { items, error: "붙일 기존 책상의 모서리를 눌러 주세요." };
+  if (!targetId) return { items, awaitingEdge: !Object.hasOwn(edit.edgeFit, "targetId"), error: "붙일 기존 책상의 모서리를 눌러 주세요." };
   return snapWorkstationToEdge(items, targetId, point, scene, validate, choice, flipped, allowReframe);
 }
 
@@ -274,16 +321,21 @@ function layoutPropertyChanges(draft) {
 
 function workstationPropertyItems(layout, selection, changes) {
   const original = selection[0], desk = { ...original.object, ...changes };
+  if (desk.shape !== "joined-workstation") return [{ ...original, object: desk }];
   const attached = withWorkstationSeats(layout, selection);
-  const chair = desk.shape === "joined-workstation" ? deskGeometry(desk).chair : null;
+  const chair = deskGeometry(desk).chair;
   return attached.map(item => item === original ? { ...item, object: desk } :
-    chair ? { ...item, object: { ...item.object, x: chair.x, y: chair.y } } : item);
+    { ...item, object: { ...item.object, x: chair.x, y: chair.y } });
 }
 
 function propertyPlacement(layout, selection, changes, edit) {
   const items = workstationPropertyItems(layout, selection, changes);
   const part = items[0].object;
-  if (part.shape !== "joined-workstation") return { items };
+  if (part.shape !== "joined-workstation") {
+    const geometryChanged = ["width", "height", "rotation", "shape"].some(key => Object.hasOwn(changes, key));
+    const surface = part.kind === "desk" || part.kind === "cabinet";
+    return { items, error: surface && geometryChanged ? layoutPlacementError(items, layout) : "" };
+  }
   const scene = deskPlacementScene(layout, items);
   const validate = candidate => layoutPlacementError(candidate, layout, scene);
   if (edit.edgeFit) {
@@ -550,9 +602,10 @@ function renderLayoutEditor() {
   layoutUI.remove.disabled = state.busy || !selection.length;
   if (layoutUI.detach) layoutUI.detach.disabled = state.busy;
   for (const key of ["kind", "add", "region", "individual", "group", "ungroup", "edit-size", "clear", "cancel", "rotate-left", "rotate-right",
-    "shape", "label", "save-size", "cancel-size", "turn-left", "turn-right", "flip", "place-flip", "snap-edge", "snap-next"]) {
+    "shape", "label", "cancel-size", "turn-left", "turn-right", "flip", "place-flip", "snap-edge", "snap-next"]) {
     layoutUI[key].disabled = state.busy;
   }
+  layoutUI["save-size"].disabled = state.busy || !properties;
   layoutUI.width.disabled = state.busy || layoutUI.dimensions.hidden;
   layoutUI.height.disabled = layoutUI.width.disabled;
 }
@@ -565,7 +618,7 @@ function presentLayoutChange(message = "", error = false) {
 
 function chooseLayoutRefs(refs) {
   const edit = state.layoutEdit;
-  edit.selected = expandDeskGroupSelection(refs);
+  rememberLayoutSelection(edit, expandDeskGroupSelection(refs));
   edit.properties = false;
   presentLayoutChange();
 }
@@ -584,12 +637,13 @@ function pickLayoutArea(start, end) {
 function layoutPlacementError(items, layout, scene = deskPlacementScene(layout, items)) {
   if (!items.length) return "선택한 요소를 다시 확인하세요.";
   const plan = mapView.plan;
-  if (items.some(({ object }) => object.shape === "joined-workstation" && !isLayoutPart({ ...object, id: "preview" }))) {
-    return "이 책상 크기와 방향으로 연결할 수 없습니다.";
+  const surfaces = items.filter(({ object }) => object.kind === "desk" || object.kind === "cabinet");
+  if (surfaces.some(({ object }) => !isLayoutPart({ ...object, id: "preview" }))) {
+    return "가구의 크기와 방향을 확인해 주세요.";
   }
   if (items.some(({ object }) => !plan.floorZone(plan.fromBoard(object)))) return "도면 밖에 놓이는 요소가 있습니다.";
-  if (items.some(({ object }) => object.shape === "joined-workstation" && deskGeometry(object).outline.some(p => !plan.floorZone(plan.fromBoard(p))))) {
-    return "책상 전체가 도면 안에 들어오도록 놓아 주세요.";
+  if (surfaces.some(({ object }) => floorObstacleGeometry(object).outline.some(p => !plan.floorZone(plan.fromBoard(p))))) {
+    return "가구 전체가 도면 안에 들어오도록 놓아 주세요.";
   }
   const chairs = items.filter(({ object }) => object.kind === "seat");
   for (const { object, seats } of chairs) {
@@ -761,15 +815,16 @@ function beginLayoutDeskDrag(start, pointerType) {
   const ref = { id: hit.id, kind: hit.kind };
   if (!previous.some(item => layoutRefKey(item) === layoutRefKey(ref))) {
     if (pointerType === "touch") return null;
-    edit.selected = expandDeskGroupSelection([ref]);
+    rememberLayoutSelection(edit, expandDeskGroupSelection([ref]));
   }
   Object.assign(edit, { action: "move", point: start, dragging: true, heading: undefined, hoverPoint: null, grabbedId: hit.id, grabOrigin: board,
     snapDistance: layoutSnapDistance(), baseRevision: seatSync.records.get(state.floor)?.revision ?? 0 });
   renderPins();
-  const active = () => state.layoutEdit === edit && edit.action === "move" && !state.busy && seatSync.canEdit;
+  const active = () => state.layoutEdit === edit && edit.dragging && edit.grabOrigin === board && edit.action === "move" && !state.busy && seatSync.canEdit;
   const reset = message => {
-    if (state.layoutEdit !== edit || state.busy) return;
-    Object.assign(edit, { action: null, dragging: false, point: null, grabOrigin: null, grabbedId: null, selected: previous });
+    if (state.layoutEdit !== edit || !edit.dragging || edit.grabOrigin !== board || state.busy) return;
+    endLayoutPreview(edit);
+    rememberLayoutSelection(edit, previous);
     presentLayoutChange(message, Boolean(message));
   };
   return {
@@ -803,7 +858,7 @@ function startLayoutAction(action, kind = layoutUI.kind.value) {
     snapDistance: layoutSnapDistance(), baseRevision: seatSync.records.get(state.floor)?.revision ?? 0,
     adding, rearShape, rearTarget: null, worktopDeskId: null, rearReviewed: false,
     newSpotId: action === "add" && (adding === "desk" || adding === "seat") ? `manual-${crypto.randomUUID()}` : null, properties: false });
-  if (action === "add") edit.selected = [];
+  if (action === "add") rememberLayoutSelection(edit, []);
   edit.review = action === "remove" ? layoutRemovalImpact(state, withWorkstationSeats(state, selected)) : null;
   const seats = edit.review?.seats ?? [];
   const seatCodes = seats.slice(0, 3).map(seat => seat.code).join(", ");
@@ -876,16 +931,14 @@ function rotationBearing(event, frame) {
 }
 
 function bindLayoutRotation() {
-  const handle = layoutUI["rotate-handle"];
-  let drag;
   const operation = () => {
     const edit = state.layoutEdit;
     if (!edit || edit.edgeFit || state.busy || !seatSync.canEdit) return null;
     return edit.properties || (edit.action === "add" && edit.adding === "desk" && edit.point ? edit.newSpotId : null);
   };
-  handle.addEventListener("pointerdown", event => {
+  mapView.beginRotationDrag = event => {
     const token = operation(), pivot = mapView.rotationPart;
-    if (event.button !== 0 || drag || !token || !pivot) return;
+    if (!token || !pivot) return null;
     const edit = state.layoutEdit;
     // Snap feedback can wrap the toolbar and move the canvas during this gesture.
     const center = mapView.toScreen(mapView.plan.fromBoard(pivot));
@@ -893,40 +946,37 @@ function bindLayoutRotation() {
     const frame = { x: rect.left + center.x, y: rect.top + center.y, turns: mapView.plan.viewTurns,
       scaleX: mapView.scaleX * mapView.plan.frame.width / boardSize, scaleY: mapView.boardScale };
     const bearing = rotationBearing(event, frame);
-    if (bearing === null) return;
-    drag = { pointerId: event.pointerId, token, frame, start: edit.properties ? edit.properties.rotation : edit.heading,
-      snapDistance: edit.snapDistance, offset: pivot.rotation - bearing };
-    handle.setPointerCapture(event.pointerId);
-  });
-  const move = event => {
-    if (!drag || event.pointerId !== drag.pointerId || operation() !== drag.token) return;
-    const bearing = rotationBearing(event, drag.frame);
-    if (bearing === null) return;
-    state.layoutEdit.snapDistance = layoutSnapDistance(true);
-    if (state.layoutEdit.properties) setLayoutRotation(bearing + drag.offset);
-    else {
-      state.layoutEdit.heading = signedDegrees(bearing + drag.offset);
-      renderPins();
-    }
+    if (bearing === null) return null;
+    const start = edit.properties ? edit.properties.rotation : edit.heading;
+    const exact = edit.properties?.exactRotation;
+    const snapDistance = edit.snapDistance, offset = pivot.rotation - bearing;
+    const origin = { x: event.clientX, y: event.clientY };
+    let moved = false;
+    return {
+      move(event) {
+        if (operation() !== token) return;
+        if (!moved && event.clientX === origin.x && event.clientY === origin.y) return;
+        const next = rotationBearing(event, frame);
+        if (next === null) return;
+        moved = true;
+        edit.snapDistance = layoutSnapDistance(true);
+        if (edit.properties) setLayoutRotation(next + offset);
+        else {
+          edit.heading = signedDegrees(next + offset);
+          renderPins();
+        }
+      },
+      cancel() {
+        if (operation() !== token) return;
+        if (edit.properties) {
+          edit.properties.rotation = start;
+          edit.properties.exactRotation = exact;
+        } else edit.heading = start;
+        edit.snapDistance = snapDistance;
+        renderPins();
+      }
+    };
   };
-  handle.addEventListener("pointermove", move);
-  handle.addEventListener("pointerup", event => {
-    if (event.pointerId !== drag?.pointerId) return;
-    move(event);
-    drag = null;
-  });
-  const cancel = event => {
-    if (event.pointerId !== drag?.pointerId) return;
-    if (operation() === drag.token) {
-      if (state.layoutEdit.properties) state.layoutEdit.properties.rotation = drag.start;
-      else state.layoutEdit.heading = drag.start;
-      state.layoutEdit.snapDistance = drag.snapDistance;
-      renderPins();
-    }
-    drag = null;
-  };
-  handle.addEventListener("pointercancel", cancel);
-  handle.addEventListener("lostpointercapture", cancel);
   for (const [key, step] of [["rotate-left", -5], ["rotate-right", 5]]) {
     layoutUI[key].addEventListener("click", () => {
       const draft = state.layoutEdit?.properties;
@@ -989,7 +1039,11 @@ function updateLayoutObjects(layout, edit, action, properties) {
     if ((action === "add" || selected.length === 1) && desks.length === 1 && desks[0].object.shape === "joined-workstation") {
       joinWorkstationGroup(layout, result.selected.find(ref => ref.kind === "desk").id, mateId);
     }
-    if (action === "move") return { selected: edit.selected };
+    if (action === "move") {
+      // A coordinate-only registration becomes a physical seat on its first move.
+      const stored = new Map(items.map((item, index) => [layoutRefKey(item.ref), result.selected[index]]));
+      return { selected: edit.selected.map(ref => stored.get(layoutRefKey(ref))) };
+    }
     if (edit.adding === "desk") result.selected = result.selected.filter(ref => ref.kind === "desk");
     return result;
   }
@@ -1020,17 +1074,12 @@ function updateLayoutObjects(layout, edit, action, properties) {
     return { selected: [] };
   }
   if (selected.length !== 1 || selected[0].seats) return { error: "편집할 요소를 하나 선택하세요." };
-  if (selected[0].object.shape === "joined-workstation" || properties.shape === "joined-workstation") {
-    const { items, error, mateId } = propertyPlacement(layout, selected, properties, edit);
-    if (error) return { error };
-    storeLayoutPlacement(layout, items);
-    if ((edit.edgeFit || properties.rotation !== undefined || properties.worktopShear !== undefined) && items[0].object.shape === "joined-workstation") {
-      joinWorkstationGroup(layout, selected[0].ref.id, mateId);
-    }
-    return { selected: edit.selected };
+  const { items, error, mateId } = propertyPlacement(layout, selected, properties, edit);
+  if (error) return { error };
+  storeLayoutPlacement(layout, items);
+  if ((edit.edgeFit || properties.rotation !== undefined || properties.worktopShear !== undefined) && items[0].object.shape === "joined-workstation") {
+    joinWorkstationGroup(layout, selected[0].ref.id, mateId);
   }
-  const [{ ref }] = selected;
-  layout.objects = activeFloorParts(layout).map(object => object.id === ref.id ? { ...object, ...properties } : object);
   return { selected: edit.selected };
 }
 
@@ -1039,6 +1088,7 @@ async function saveLayoutChange(action, properties) {
   if (!edit || state.busy || !action) return;
   if ((action === "move" || action === "add") && !layoutPlacementPoint(edit)) return;
   const pending = { ...edit };
+  edit.saving = true;
   setBusy(true);
   if (edit.properties) renderLayoutDrawing();
   let message;
@@ -1046,13 +1096,13 @@ async function saveLayoutChange(action, properties) {
   try {
     const result = await updateSeatData((layout, revision) => {
       if (["group", "detach", "ungroup"].includes(action) && properties?.revision !== revision) {
-        return { error: "도면이나 묶음이 변경되었습니다. 현재 구성을 확인한 뒤 다시 선택하세요." };
+        return { stale: true, error: "도면이나 묶음이 변경되었습니다. 현재 구성을 확인한 뒤 다시 선택하세요." };
       }
       if (action === "remove" && pending.baseRevision !== revision) {
-        return { error: "도면이 변경되었습니다. 삭제할 대상을 다시 확인하세요." };
+        return { stale: true, error: "도면이 변경되었습니다. 삭제할 대상을 다시 선택하세요." };
       }
       if (["add", "move", "rotate-group", "resize"].includes(action) && pending.baseRevision !== revision) {
-        return { error: "도면이 변경되었습니다. 새 배치를 확인한 뒤 다시 놓아 주세요." };
+        return { stale: true, error: "도면이 변경되었습니다. 최신 도면에서 대상을 다시 선택하세요." };
       }
       // A furniture edit may reposition a registration, but only a reviewed removal may drop one.
       if (action === "remove") return updateLayoutObjects(layout, pending, action, properties);
@@ -1086,15 +1136,17 @@ async function saveLayoutChange(action, properties) {
       message = result.error;
       if (!result.retryable) {
         refreshSeatData();
-        const selected = selectedLayoutItems().map(item => item.ref);
-        Object.assign(edit, { selected, action: null, point: null, hoverPoint: null, properties: false });
+        endLayoutPreview(edit);
+        if (result.stale) rememberLayoutSelection(edit, []);
       }
     } else {
+      const superseded = (seatSync.records.get(state.floor)?.revision ?? 0) > result.record.revision;
       const rear = addingRearWorktop(pending);
-      const repeat = rear && layoutUI["rear-repeat"].checked;
-      Object.assign(edit, { selected: repeat ? [] : result.selected, action: repeat ? "add" : null,
-        point: null, hoverPoint: null, rearTarget: null, worktopDeskId: null, properties: false });
-      if (repeat) edit.baseRevision = result.record.revision;
+      const repeat = !superseded && rear && layoutUI["rear-repeat"].checked;
+      endLayoutPreview(edit);
+      rememberLayoutSelection(edit, repeat || superseded ? [] : expandDeskGroupSelection(result.selected));
+      edit.worktopDeskId = null;
+      if (repeat) Object.assign(edit, { action: "add", baseRevision: result.record.revision });
       message = {
         add: rear ? `${worktopModes[pending.rearShape].label} 추가 완료` : "요소를 추가했습니다.",
         move: "위치를 저장했습니다.", remove: "요소를 삭제했습니다.",
@@ -1102,11 +1154,18 @@ async function saveLayoutChange(action, properties) {
         ungroup: "선택한 묶음을 모두 해제했습니다.",
         "rotate-group": "묶음의 방향을 저장했습니다."
       }[action];
+      if (superseded) message += " 이후 이 층이 다시 변경되었습니다. 최신 도면에서 대상을 선택하세요.";
     }
   } catch {
     failed = true;
     message = "변경 사항을 저장할 수 없습니다. 공유 저장 연결을 확인하세요.";
   } finally {
+    edit.saving = false;
+    const layoutChange = reconcileLayoutSelection(edit);
+    if (layoutChange) {
+      failed = true;
+      message = layoutChange;
+    }
     setBusy(false);
     presentLayoutChange(message, failed);
     renderRegistered();

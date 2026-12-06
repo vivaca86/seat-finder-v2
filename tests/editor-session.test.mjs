@@ -7,7 +7,7 @@ import { planFloorUndo, planFloorRestore } from "../floor-history.js";
 
 const read = file => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 const storeSource = read("cloud-store.js").replace(/^import [^;]+;$/gm, "").replace(/^export /gm, "");
-const uiSource = read("seat-inspector.js") + "\n" + read("seat-sync.js");
+const uiSource = read("seat-number-draft.js") + "\n" + read("seat-inspector.js") + "\n" + read("seat-sync.js");
 function deferred() {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });

@@ -2,7 +2,7 @@ const syncUI = Object.fromEntries([
   "open", "dialog", "close", "backup", "import-panel", "import-summary", "import", "connection", "message", "undo"
 ].map(name => [name, document.getElementById(`sync-${name}`)]));
 const editorUI = Object.fromEntries([
-  "dialog", "close", "connection", "form", "password", "submit", "message", "refresh"
+  "dialog", "close", "connection", "form", "password", "submit", "message", "refresh", "draft-option", "draft-resume", "draft-label"
 ].map(name => [name, document.getElementById(`editor-${name}`)]));
 
 const seatSync = {

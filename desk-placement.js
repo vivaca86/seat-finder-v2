@@ -157,6 +157,29 @@ const curvedObstacleCache = new WeakMap();
 function floorObstacleGeometry(part) {
   const cached = curvedObstacleCache.get(part);
   if (cached) return cached;
+  if (part.shape === "curved-workstation") {
+    // Trace the same slanted ends and recessed front that the floor canvas shows.
+    const outline = [];
+    const point = (x, y) => outline.push({ x, y });
+    const curve = (...controls) => {
+      const start = outline.at(-1);
+      for (let step = 1; step <= 12; step++) {
+        const t = step / 12, points = [start];
+        for (let i = 0; i < controls.length; i += 2) points.push({ x: controls[i], y: controls[i + 1] });
+        for (let n = points.length - 1; n > 0; n--) {
+          for (let i = 0; i < n; i++) points[i] = { x: points[i].x * (1 - t) + points[i + 1].x * t,
+            y: points[i].y * (1 - t) + points[i + 1].y * t };
+        }
+        outline.push(points[0]);
+      }
+    };
+    partPath({ beginPath() {}, closePath() {}, moveTo: point, lineTo: point, quadraticCurveTo: curve, bezierCurveTo: curve }, part);
+    outline.pop(); // The final corner ends at the starting point.
+    const m = new DOMMatrix().translate(part.x, part.y).rotate(part.rotation);
+    const geometry = outlineGeometry(outline.map(p => m.transformPoint(p)));
+    curvedObstacleCache.set(part, geometry);
+    return geometry;
+  }
   const oval = part.kind === "pillar" || ["oval", "planter", "spiral"].includes(part.shape);
   if (!oval && part.shape !== "east" && part.shape !== "south" && part.kind !== "door") return deskGeometry(part);
   // Use the visible arc of the furniture/opening, in its rotated local frame.

@@ -32,6 +32,10 @@ h1, h2, p, ul { margin: 0; }
 
 .sync-dialog { width: min(390px, calc(100% - 24px)); max-height: calc(100svh - 28px); padding: 18px; border: 1px solid var(--border); border-radius: 8px; color: inherit; background: #fff; }
 .sync-dialog::backdrop { background: #10182870; }
+#editor-draft-option { margin-top: 8px; }
+#editor-draft-option label { min-height: 44px; display: flex; align-items: center; gap: 8px; font-size: 14px; }
+#editor-draft-resume { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+#editor-draft-option small { display: block; color: var(--muted); }
 #undo-codes { max-height: 32vh; overflow: auto; overflow-wrap: anywhere; }
 .sync-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
 .sync-heading h2 { font-size: 1.05rem; }

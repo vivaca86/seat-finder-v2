@@ -50,7 +50,11 @@ class MapView {
     this.minZoom = 1;
     this.maxZoom = 12;
     this.fit();
-    const resize = new ResizeObserver(() => { this.fitMeasurement = null; this.requestDraw(); });
+    const resize = new ResizeObserver(() => {
+      this.fitMeasurement = null;
+      this.checkGestureFrame?.();
+      this.requestDraw();
+    });
     resize.observe(this.canvas);
     if (this.mapTools) resize.observe(this.mapTools);
     this.bindControls();
@@ -286,8 +290,7 @@ class MapView {
       right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y) };
   }
 
-  screenPoint(event) {
-    const rect = this.canvas.getBoundingClientRect();
+  screenPoint(event, rect = this.canvas.getBoundingClientRect()) {
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
@@ -346,16 +349,51 @@ class MapView {
     });
     this.canvas.addEventListener("wheel", event => {
       event.preventDefault();
-      if (this.regionDrag || this.partDrag) return;
+      if (this.pointers.size) return;
       const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
       this.zoomAt(Math.exp(-pixels * 0.0016), this.screenPoint(event));
     }, { passive: false });
 
     const stage = this.canvas.parentElement;
-    const isMapSurface = node => node === this.canvas || node === stage || this.markerLayer.contains(node);
+    const isMapSurface = node => node === this.canvas || node === stage || node === this.rotationHandle || this.markerLayer.contains(node);
     let touchStart = null, suppressTouchClick = false;
+    let frame = null;
+    const cancelEdits = () => {
+      const { partDrag, rotationDrag } = this;
+      this.partDrag = this.rotationDrag = this.regionDrag = null;
+      this.moved = true;
+      touchStart = null;
+      this.canvas.classList.remove("is-panning");
+      partDrag?.cancel();
+      rotationDrag?.cancel();
+      this.requestDraw();
+    };
+    const viewportSize = () => [window.innerWidth, window.innerHeight, window.visualViewport?.width,
+      window.visualViewport?.height, window.screen?.orientation?.angle];
+    this.checkGestureFrame = () => {
+      if (!frame || !this.pointers.size) return false;
+      const rect = this.canvas.getBoundingClientRect();
+      // A rotation grip uses a fixed client-space pivot, even if its own feedback wraps.
+      const rectChanged = !this.rotationDrag && ["left", "top", "width", "height"].some(key => frame.rect[key] !== rect[key]);
+      const cameraChanged = (!this.moved || this.partDrag || this.regionDrag) &&
+        (frame.zoom !== this.zoom || frame.x !== this.center.x || frame.y !== this.center.y ||
+          (!this.rotationDrag && frame.scale !== this.scale));
+      if (frame.plan !== this.plan || rectChanged || cameraChanged || viewportSize().some((value, i) => value !== frame.viewport[i])) {
+        frame = null;
+        cancelEdits();
+      }
+      return Boolean(frame);
+    };
+    window.addEventListener("resize", this.checkGestureFrame);
+    window.visualViewport?.addEventListener("resize", this.checkGestureFrame);
+    window.screen?.orientation?.addEventListener("change", this.checkGestureFrame);
     document.addEventListener("pointerdown", event => {
       suppressTouchClick = event.pointerType === "touch" && event.button === 0 && isMapSurface(event.target);
+      if (event.pointerType === "touch" && this.pointers.size && !isMapSurface(event.target)) {
+        frame = null;
+        cancelEdits();
+        suppressTouchClick = true;
+      }
     }, true);
     // Selection can open a form under the finger before the compatibility click arrives.
     document.addEventListener("click", event => {
@@ -367,35 +405,42 @@ class MapView {
     stage.addEventListener("pointerdown", event => {
       touchStart = null;
       if (event.button !== 0) return;
-      if (event.target !== this.canvas && (event.pointerType !== "touch" || !isMapSurface(event.target))) return;
+      const onGrip = event.target === this.rotationHandle;
+      if (!onGrip && event.target !== this.canvas && (event.pointerType !== "touch" || !isMapSurface(event.target))) return;
       const point = this.screenPoint(event);
       if (this.pointers.size === 0) {
+        if (event.pointerType === "touch" && !event.isPrimary) return;
+        frame = { rect: this.canvas.getBoundingClientRect(), viewport: viewportSize(), plan: this.plan,
+          zoom: this.zoom, x: this.center.x, y: this.center.y, scale: this.scale };
         this.downPoint = point;
         this.moved = false;
-        if (event.pointerType === "touch") {
+        if (onGrip) {
+          this.rotationDrag = this.beginRotationDrag?.(event);
+          if (!this.rotationDrag) return;
+          event.preventDefault();
+        } else if (event.pointerType === "touch") {
           const floorPoint = this.toFloor(point);
           touchStart = { floorPoint, hit: this.touchSeatAt(floorPoint) };
         }
-        if (this.regionSelecting) {
+        if (!onGrip && this.regionSelecting) {
           event.preventDefault();
           const start = this.insideScreen(point);
           this.regionDrag = { start, end: start };
         }
-      } else {
-        this.moved = true;
-        this.regionDrag = null;
-        this.partDrag?.cancel();
-        this.partDrag = null;
-        this.requestDraw();
+      } else if (this.checkGestureFrame()) {
+        cancelEdits();
+        // Restoring a grip can change the toolbar height. The pinch starts in its own frame.
+        frame.rect = this.canvas.getBoundingClientRect();
       }
-      this.pointers.set(event.pointerId, point);
+      this.pointers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
       this.canvas.setPointerCapture(event.pointerId);
     });
 
     this.canvas.addEventListener("pointermove", event => {
-      const previous = this.pointers.get(event.pointerId);
-      const next = this.screenPoint(event);
-      if (!previous) {
+      const contact = this.pointers.get(event.pointerId);
+      const rect = this.canvas.getBoundingClientRect();
+      const next = this.screenPoint(event, rect);
+      if (!contact) {
         if (event.pointerType === "mouse") {
           const point = this.toFloor(next);
           this.canvas.classList.toggle("is-spot-hovered", Boolean(this.seatTargetAt(point)));
@@ -403,15 +448,22 @@ class MapView {
         }
         return;
       }
-      this.pointers.set(event.pointerId, next);
+      if (!this.checkGestureFrame()) return;
+      this.pointers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+      if (this.rotationDrag) {
+        this.rotationDrag.move(event);
+        return;
+      }
       if (this.regionDrag) {
         this.regionDrag.end = this.insideScreen(next);
         this.moved ||= Math.hypot(next.x - this.downPoint.x, next.y - this.downPoint.y) > 5;
         this.requestDraw();
         return;
       }
-      const second = Array.from(this.pointers.entries()).find(([id]) => id !== event.pointerId)?.[1];
-      if (second) {
+      const previous = this.screenPoint(contact, rect);
+      const otherContact = Array.from(this.pointers.entries()).find(([id]) => id !== event.pointerId)?.[1];
+      if (otherContact) {
+        const second = this.screenPoint(otherContact, rect);
         const oldMid = { x: (previous.x + second.x) / 2, y: (previous.y + second.y) / 2 };
         const newMid = { x: (next.x + second.x) / 2, y: (next.y + second.y) / 2 };
         const before = Math.hypot(previous.x - second.x, previous.y - second.y);
@@ -438,9 +490,19 @@ class MapView {
     });
 
     const finishPointer = event => {
-      if (!this.pointers.delete(event.pointerId)) return;
-      if (this.pointers.size > 0) return;
+      if (!this.pointers.has(event.pointerId)) return;
+      const valid = this.checkGestureFrame();
+      this.pointers.delete(event.pointerId);
+      if (this.pointers.size > 0 || !valid) return;
+      frame = null;
       this.canvas.classList.remove("is-panning");
+      if (this.rotationDrag) {
+        const drag = this.rotationDrag;
+        this.rotationDrag = null;
+        if (event.type === "pointerup") drag.move(event);
+        else drag.cancel();
+        return;
+      }
       if (this.partDrag) {
         const drag = this.partDrag;
         this.partDrag = null;
@@ -478,10 +540,9 @@ class MapView {
       const step = event.shiftKey ? 8 : 64;
       switch (event.key) {
         case "Escape":
-          if (!this.partDrag) return;
-          this.partDrag.cancel();
-          this.partDrag = null;
-          this.moved = true;
+          if (!this.partDrag && !this.rotationDrag && !this.regionDrag) return;
+          frame = null;
+          cancelEdits();
           break;
         case "ArrowUp": this.pan(0, step); break;
         case "ArrowDown": this.pan(0, -step); break;

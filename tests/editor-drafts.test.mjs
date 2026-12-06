@@ -7,6 +7,80 @@ const source = file => readFileSync(new URL("../" + file, import.meta.url), "utf
 const between = (text, start, end) => text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
 const app = source("app.js"), photo = source("photo-review.js");
 
+function numberDraftFixture() {
+  const values = new Map(), messages = [], warnings = new Set();
+  const sessionStorage = { setItem: (key, value) => values.set(key, value),
+    getItem: key => values.get(key) ?? null, removeItem: key => values.delete(key) };
+  const original = { id: "one", code: "8N49", zone: "8N", spotId: "p1", x: 3, y: 4 };
+  const points = [{ id: "p1", x: 3, y: 4 }, { id: "p2", x: 7, y: 6 }];
+  const state = { floor: "8", mode: "register", seats: [original], draft: { ...original, original } };
+  const ui = { register: { value: "490" } }, seatSync = { canEdit: true };
+  const api = runInNewContext(source("seat-number-draft.js") +
+    "\n({ readSeatNumberDraft, rememberSeatNumberDraft, resumeSeatNumberDraft, clearSeatNumberDraft })", {
+      window: { sessionStorage, addEventListener: (_, f) => warnings.add(f), removeEventListener: (_, f) => warnings.delete(f) },
+      state, ui, seatSync, floors: new Map([["8", { zones: ["8N", "8S"] }]]), validSeat: s => typeof s.id === "string",
+      canLeaveSeatDraft: () => state.draft?.original && !state.draft.pickedSpot && ui.register.value === "49",
+      sameSeatRecord: (a, b) => !!a && Object.keys(b).every(k => a[k] === b[k]),
+      sameSeatCoordinates: (a, b) => a.x === b.x && a.y === b.y, claimedSpotId: s => s.spotId,
+      setActiveFloor: floor => { state.floor = floor; }, changeMode: mode => { state.mode = mode; },
+      allSeatSpots: () => points, selectDraft: (draft, value) => { state.draft = draft; ui.register.value = value; },
+      mapView: { focus() {} }, showMessage: (_, msg) => messages.push(msg)
+    });
+  const reload = () => { state.draft = null; state.floor = "6"; state.mode = "find"; ui.register.value = ""; };
+  return { api, state, ui, seatSync, original, points, values, sessionStorage, messages, warnings, reload };
+}
+
+test("a number survives a reload in this tab, requires editor access, and remains uncommitted until saved", () => {
+  const f = numberDraftFixture();
+  f.api.rememberSeatNumberDraft();
+  f.reload();
+  const draft = f.api.readSeatNumberDraft();
+  f.seatSync.canEdit = false;
+  f.api.resumeSeatNumberDraft(draft);
+  assert.equal(f.state.draft, null);
+  f.seatSync.canEdit = true;
+  f.api.resumeSeatNumberDraft(draft);
+  assert.equal(f.state.floor, "8");
+  assert.equal(f.state.mode, "register");
+  assert.equal(f.state.draft.spotId, "p1");
+  assert.equal(f.ui.register.value, "490");
+  assert.equal(f.state.seats[0].code, "8N49");
+  f.api.clearSeatNumberDraft();
+  assert.equal(f.api.readSeatNumberDraft(), null);
+});
+
+test("draft recovery checks the original number and the destination chair after remote changes", () => {
+  for (const change of ["renamed", "taken", "moved", "new"]) {
+    const f = numberDraftFixture();
+    f.state.draft = { original: change === "new" ? undefined : f.original, id: change === "new" ? null : f.original.id,
+      zone: "8N", pickedSpot: true, spotId: "p2", x: 7, y: 6 };
+    f.api.rememberSeatNumberDraft();
+    f.reload();
+    if (change === "renamed") f.original.code = "8N51";
+    if (change === "taken") f.state.seats.push({ id: "another", spotId: "p2" });
+    if (change === "moved") f.points[1].x = 20;
+    f.api.resumeSeatNumberDraft(f.api.readSeatNumberDraft());
+    if (change === "new") {
+      assert.equal(f.state.draft.id, null);
+      assert.equal(f.state.draft.spotId, "p2");
+      assert.equal(f.ui.register.value, "490");
+    } else {
+      assert.equal(f.state.draft, null);
+      assert.match(f.messages.at(-1), /변경.*490/);
+    }
+  }
+});
+
+test("unavailable session storage falls back to an exit warning only while a number is dirty", () => {
+  const f = numberDraftFixture();
+  f.sessionStorage.setItem = () => { throw Error("storage disabled"); };
+  f.api.rememberSeatNumberDraft();
+  assert.equal(f.warnings.size, 1);
+  f.ui.register.value = "49";
+  f.api.rememberSeatNumberDraft();
+  assert.equal(f.warnings.size, 0);
+});
+
 test("selecting a pin preserves a changed number and a newly picked chair until saved or cancelled", () => {
   const original = { id: "a", zone: "6N", code: "6N13" }, next = { id: "b", zone: "6N", code: "6N14" };
   const state = { draft: { ...original, original } }, ui = { register: { value: "130" } };

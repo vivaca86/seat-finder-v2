@@ -604,10 +604,10 @@ function switchEditorWorkspace(wantLayout) {
   if (wantLayout) {
     resetLayoutEditor();
     const desk = deskForRegistration(seat);
-    if (desk) state.layoutEdit.selected = [{ kind: "desk", id: desk.id }];
+    if (desk) rememberLayoutSelection(state.layoutEdit, [{ kind: "desk", id: desk.id }]);
     else if (seat) {
       const id = claimedSpotId(seat, allSeatSpots());
-      if (id) state.layoutEdit.selected = [{ kind: "seat", id }];
+      if (id) rememberLayoutSelection(state.layoutEdit, [{ kind: "seat", id }]);
     }
   } else if (seat) {
     editSeat(seat);
@@ -799,6 +799,7 @@ function selectDraft(location, value, pointerType) {
   state.confirming = false;
   state.selectedId = null;
   ui.register.value = value;
+  rememberSeatNumberDraft();
   clearRegisterMessage();
   showMessage(ui.spotMessage, "");
   renderRegister();
@@ -871,6 +872,7 @@ function editSeat(seat) {
 }
 
 function closeDraft(message = "") {
+  clearSeatNumberDraft();
   state.draft = null;
   state.confirming = false;
   ui.register.value = "";
@@ -1176,10 +1178,13 @@ ui.register.addEventListener("compositionend", updateRegisterNumber);
 ui.registerPrefix.addEventListener("change", () => {
   clearRegisterMessage();
   setDraftZone(ui.registerPrefix.value);
+  rememberSeatNumberDraft();
   renderEditorNavigation();
 });
 ui.register.addEventListener("input", renderEditorNavigation);
 ui.register.addEventListener("compositionend", renderEditorNavigation);
+ui.register.addEventListener("input", rememberSeatNumberDraft);
+ui.register.addEventListener("compositionend", rememberSeatNumberDraft);
 ui.cancelEdit.addEventListener("click", () => closeDraft());
 
 function storeSeatNumber(layout, draft, code, zone, id) {
@@ -1301,15 +1306,8 @@ function renderUpdatedSeatData() {
     Object.assign(state.spotEdit, { point: null, removal: null });
     if (!state.busy) showMessage(ui.spotMessage, "좌석이나 연결된 책상이 바뀌었습니다. 삭제할 위치를 다시 선택하세요.", "error");
   }
-  const edit = state.layoutEdit;
-  if (edit?.selected.length) {
-    const selection = selectedLayoutItems();
-    const groupId = edit.properties?.groupId;
-    if (selection.length !== edit.selected.length || (groupId && selectedDeskGroup(selection)?.id !== groupId)) {
-      Object.assign(edit, { selected: selection.map(item => item.ref), action: null, point: null, properties: false });
-      showMessage(layoutUI.message, "");
-    }
-  }
+  const layoutChange = reconcileLayoutSelection(state.layoutEdit);
+  if (layoutChange) showMessage(layoutUI.message, layoutChange, "error");
   if (state.mode === "find" && state.selectedId) {
     const seat = state.seats.find(entry => entry.id === state.selectedId);
     if (!seat) {

@@ -19,7 +19,7 @@ function renderMobileLayoutScope(items, placement) {
     if (!hint.hidden) hint.hidden = true;
     return;
   }
-  const blocked = Boolean(placement?.error);
+  const blocked = Boolean(placement?.error && !placement.awaitingEdge);
   const symbol = `#i-${blocked ? "blocked" : scopeSymbols[summary.kind]}`;
   // Drag and snap previews repaint frequently. Announce only a change in scope or validity.
   if (hint.hidden) hint.hidden = false;
@@ -172,6 +172,13 @@ function requestEditorEntry() {
   if (seatSync.canEdit) setSeatEditor(false);
   pendingSeatEdit = { floor: state.floor, id: state.selectedId };
   editorUI.form.reset();
+  const saved = readSeatNumberDraft();
+  editorUI["draft-option"].hidden = !saved;
+  if (saved) {
+    pendingSeatEdit.numberDraft = saved;
+    editorUI["draft-resume"].checked = true;
+    editorUI["draft-label"].textContent = `${saved.floor}층 미저장 번호 이어서 편집`;
+  }
   clearEditorFormError();
   renderEditorAccess();
   editorUI.dialog.showModal();
@@ -195,9 +202,15 @@ function completeEditorEntry(target) {
   pendingSeatEdit = null;
   seatSync.unlocking = false;
   try {
+    const resume = target.numberDraft && editorUI["draft-resume"].checked;
     setSeatEditor(true);
     editorUI.dialog.close();
-    enterInspectedSeatEdit(target);
+    if (resume) {
+      resumeSeatNumberDraft(target.numberDraft);
+    } else {
+      if (target.numberDraft) clearSeatNumberDraft();
+      enterInspectedSeatEdit(target);
+    }
   } finally {
     if (state.mode !== "register") setSeatEditor(false);
   }

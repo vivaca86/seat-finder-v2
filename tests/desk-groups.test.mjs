@@ -36,7 +36,8 @@ test("detaching one desk removes only its linked chair from the same group and p
 
 test("full ungroup describes all members and rejects a newer revision before or after confirmation", async () => {
   const editor = readFileSync(new URL("../layout-editor.js", import.meta.url), "utf8");
-  const code = source + "\n" + editor.slice(editor.indexOf("async function saveLayoutChange"), editor.indexOf("function bindLayoutEditor"));
+  const selectionCode = editor.slice(editor.indexOf("function layoutSelectionGroups"), editor.indexOf("function layoutItems"));
+  const code = [source, selectionCode, editor.slice(editor.indexOf("async function saveLayoutChange"), editor.indexOf("function bindLayoutEditor"))].join("\n");
   const layout = fixture();
   layout.groups = [{ id: "bank", parts: ["a", "b", "return"], spots: ["chair-a", "chair-b"] }];
   const ref = { kind: "desk", id: "a" }, selection = [{ ref, object: layout.objects[0] }];
