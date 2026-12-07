@@ -383,9 +383,10 @@ body {
 .guide-nav { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 11px; align-items: center; container-type: inline-size; }
 .guide-nav h2 { font-size: 22px; line-height: 1.2; letter-spacing: -.05em; }
 .floor-picker, .search-wrap { display: contents; }
+body[data-mode="find"] { --sidebar-width: clamp(310px, 24vw, 337px); }
 body[data-mode="find"] .guide-nav { grid-template-columns: auto minmax(0,1fr); column-gap: 8px; }
 body[data-mode="find"] .guide-nav h2 { grid-column: 1 / -1; }
-.guide-nav .toolbar-search { grid-area: 2 / 2; min-width: 0; }
+.guide-nav .toolbar-search { grid-area: 2 / 2; display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 8px; min-width: 0; }
 .search-wrap > :is(.field-message, .find-panel) { grid-column: 1 / -1; min-width: 0; margin-top: 0; }
 .guide-nav .floor-toggle {
   gap: 5px; min-height: 46px; padding-inline: 8px;
@@ -394,6 +395,11 @@ body[data-mode="find"] .guide-nav h2 { grid-column: 1 / -1; }
 .floor-toggle .app-icon { width: 17px; height: 17px; }
 .floor-toggle .chevron { width: 12px; height: 12px; }
 .floor-toggle[aria-expanded="true"] .chevron { transform: rotate(180deg); }
+#search-zone {
+  width: 50px; height: 46px; padding-inline-start: 8px;
+  border: 1px solid #d7dff0; border-radius: 8px; background: #f1f4ff; color: #2847a8;
+  font-size: 16px; font-weight: 650; cursor: pointer;
+}
 .floor-list {
   grid-column: 1 / -1; list-style: none; display: grid; grid-template-columns: repeat(4,minmax(0,1fr));
   gap: 4px; padding: 5px; border: 1px solid var(--line); border-radius: 11px; background: #f8f9fc;
@@ -409,9 +415,15 @@ body[data-mode="register"] .search-wrap { display: none; }
 .search-field input { flex: 1; min-width: 0; height: 100%; padding: 0 3px; border: 0; background: transparent; color: var(--ink); font-size: 15px; }
 .search-field input::placeholder { color: #596783; }
 .search-field input:focus-visible { outline: 0; }
-.search-field .icon-button { flex: none; color: #536381; }
+.search-field .icon-button { flex: none; width: 44px; height: 44px; color: #536381; }
 .search-field kbd { padding: 1px 6px; border: 1px solid #d6ddea; border-radius: 4px; background: #fff; color: #63718a; font: 12px system-ui,sans-serif; }
 .search-field:has(#clear-search:not([hidden])) kbd { display: none; }
+@container (max-width: 300px) {
+  body[data-mode="find"] .floor-toggle > .app-icon:first-child { display: none; }
+  .guide-nav .toolbar-search { gap: 5px; }
+  #search-zone { width: 46px; padding-inline-start: 6px; }
+  .search-field { padding-inline: 1px; }
+}
 @container (max-width: 264px) {
   .floor-toggle > .app-icon:first-child, .search-field kbd { display: none; }
 }
@@ -562,7 +574,6 @@ body[data-mode="register"] .guide-nav .search-wrap { display: none; }
   .guide-nav .floor-toggle, .floor-option { min-height: 44px; }
   .search-field { height: 46px; }
   .search-field input { font-size: 16px; }
-  .search-field .icon-button { width: 42px; height: 44px; }
   .search-field kbd { display: none; }
   .sheet-heading { margin-top: 13px; padding-top: 12px; }
   .workspace { display: flex; flex-direction: column; }

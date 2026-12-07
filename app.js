@@ -9,7 +9,7 @@ const byId = id => document.getElementById(id);
 const ui = {
   mode: byId("switch-mode"), modeLabel: byId("switch-mode-label"),
   registerPageTitle: byId("register-page-title"),
-  findPanel: byId("find-panel"), searchForm: byId("search-form"), search: byId("search-code"),
+  findPanel: byId("find-panel"), searchForm: byId("search-form"), search: byId("search-code"), searchZone: byId("search-zone"),
   clearSearch: byId("clear-search"), searchMessage: byId("search-message"), result: byId("search-result"),
   registerPanel: byId("register-panel"), registerHeading: byId("register-heading"), registerTitle: byId("register-title"),
   registerForm: byId("register-form"), register: byId("register-code"), registerMessage: byId("register-message"),
@@ -68,6 +68,17 @@ function codeText(value) {
 
 function codeKey(value) {
   return codeText(value).replace(/[\s-]/g, "");
+}
+
+function resolveSeatSearch(value, floor, side) {
+  const key = codeKey(value);
+  if (/^\d+$/.test(key)) return floor + side + key;
+  if (/^[NS]\d/.test(key)) return floor + key;
+  return key;
+}
+
+function currentSeatSearch() {
+  return resolveSeatSearch(ui.search.value, state.floor, ui.searchZone.value);
 }
 
 function checkedCode(input, zone) {
@@ -310,7 +321,11 @@ function seatList(seats, onSelect, activeId) {
 }
 
 function findMatches(query) {
-  const matches = state.seats.filter(seat => codeKey(seat.code).includes(query));
+  const qualified = seatPrefix.test(query);
+  const matches = state.seats.filter(seat => {
+    const code = codeKey(seat.code);
+    return qualified ? code.startsWith(query) : code.includes(query);
+  });
   const exact = matches.find(seat => codeKey(seat.code) === query);
   return exact ? [exact, ...matches.filter(seat => seat !== exact && codeKey(seat.code).startsWith(query))] : matches;
 }
@@ -348,15 +363,15 @@ function chooseFindSeat(seat, options) {
   rememberFindAddress(seat.code);
 }
 
-function selectSearchResult(seat, { showWholeFloor = true, focusMap = true } = {}) {
+function selectSearchResult(seat, { showWholeFloor = true, focusMap = true, fillInput = true } = {}) {
   const scroll = inspector.sheet.querySelector(".sheet-scroll");
   const list = ui.result.querySelector(".seat-list");
   if (list && state.query) {
     rememberFindAddress("", { replace: history.state?.findResults?.query === state.query,
-      results: { query: state.query, scroll: scroll.scrollTop, listScroll: list.scrollTop, code: seat.code } });
+      results: { query: state.query, input: ui.search.value, scroll: scroll.scrollTop, listScroll: list.scrollTop, code: seat.code } });
   }
   sheetExpanded = false;
-  chooseFindSeat(seat, { showWholeFloor });
+  chooseFindSeat(seat, { showWholeFloor, fillInput });
   scroll.scrollTop = 0;
   if (focusMap) ui.canvas.focus({ preventScroll: true });
 }
@@ -378,7 +393,8 @@ function finishFindAddress() {
       rememberFindAddress("", { replace: true });
     }
   } else if (target.results) {
-    ui.search.value = target.results.query;
+    const { input, query } = target.results;
+    ui.search.value = typeof input === "string" && resolveSeatSearch(input, target.floor, ui.searchZone.value) === query ? input : query;
     presentQuery(target.results.query);
     const scroll = inspector.sheet.querySelector(".sheet-scroll");
     requestAnimationFrame(() => {
@@ -411,6 +427,7 @@ function restoreFindAddress(event, reload = false) {
   const number = floors.has(visibleFloor) ? visibleFloor : findFloorFromUrl(url);
   const valid = floors.has(number);
   const floor = valid ? number : initialFloor;
+  ui.searchZone.value = history.state?.findSide === "S" ? "S" : "N";
   chooseFloor(floor, { restoring: true });
   if (!reload) rememberReloadFloor();
   if (reload) {
@@ -1200,11 +1217,11 @@ function showSeatSearch(query, submitted, { showWholeFloor = true, focusMap = tr
   if (submitted) {
     const choice = exact ?? (matches.length === 1 ? matches[0] : null);
     if (choice) {
-      selectSearchResult(choice, { showWholeFloor, focusMap });
+      selectSearchResult(choice, { showWholeFloor, focusMap, fillInput: !exact });
       return;
     }
     // A completed search, including a miss, no longer represents the previously selected seat.
-    if (!pendingSeatSearch) rememberFindAddress("", { results: { query, scroll: 0 } });
+    if (!pendingSeatSearch) rememberFindAddress("", { results: { query, input: ui.search.value, scroll: 0 } });
     presentQuery(query);
     if (matches.length > 1 && smallScreen.matches && focusMap) ui.search.focus({ preventScroll: true });
   } else if (exact && matches.length === 1) {
@@ -1234,7 +1251,7 @@ function updateSearchInput() {
   ui.search.removeAttribute("aria-invalid");
   pendingFindAddress = null;
   showMessage(ui.searchMessage, "");
-  const query = codeKey(ui.search.value);
+  const query = currentSeatSearch();
   if (!ui.search.value) {
     clearFindSearch();
     return;
@@ -1251,6 +1268,17 @@ function updateSearchInput() {
 }
 ui.search.addEventListener("input", updateSearchInput);
 ui.search.addEventListener("compositionend", updateSearchInput);
+ui.searchZone.addEventListener("change", () => {
+  if (/^\d+$/.test(codeKey(ui.search.value))) {
+    const query = currentSeatSearch();
+    pendingFindAddress = null;
+    ui.search.removeAttribute("aria-invalid");
+    showMessage(ui.searchMessage, "");
+    waitForSeatSearch(query, true);
+    showSeatSearch(query, true, { focusMap: false });
+  }
+  history.replaceState({ ...history.state, findSide: ui.searchZone.value }, "");
+});
 ui.search.addEventListener("keydown", event => {
   if (event.isComposing || event.key !== "ArrowDown") return;
   const first = ui.result.querySelector(".seat-row");
@@ -1276,7 +1304,7 @@ document.addEventListener("keydown", event => {
 });
 ui.searchForm.addEventListener("submit", event => {
   event.preventDefault();
-  const query = codeKey(ui.search.value);
+  const query = currentSeatSearch();
   if (!query) {
     ui.search.setAttribute("aria-invalid", "true");
     showMessage(ui.searchMessage, "좌석 번호 또는 층을 입력하세요.", "error");
@@ -1504,8 +1532,8 @@ function renderUpdatedSeatData() {
     const seat = state.seats.find(entry => entry.id === state.selectedId);
     if (!seat) {
       state.selectedId = null;
-      state.query = codeKey(ui.search.value);
-    } else if (ui.search.value && codeKey(ui.search.value) !== codeKey(seat.code)) {
+      state.query = currentSeatSearch();
+    } else if (ui.search.value && currentSeatSearch() !== codeKey(seat.code)) {
       ui.search.value = seat.code;
       state.query = codeKey(seat.code);
     }
@@ -1514,7 +1542,7 @@ function renderUpdatedSeatData() {
   const pending = pendingSeatSearch;
   if (pending && (seatSync.records.has(state.floor) || seatSync.status === "ready")) {
     pendingSeatSearch = null;
-    if (state.mode === "find" && pending.floor === state.floor && pending.query === codeKey(ui.search.value)) {
+    if (state.mode === "find" && pending.floor === state.floor && pending.query === currentSeatSearch()) {
       showSeatSearch(pending.query, pending.submitted, {
         showWholeFloor: pending.zoom === mapView.zoom && pending.x === mapView.center.x && pending.y === mapView.center.y,
         focusMap: ui.searchForm.contains(document.activeElement)
