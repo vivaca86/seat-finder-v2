@@ -7,17 +7,16 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=hall-route-1">
+  <link rel="stylesheet" href="styles.css?v=seat-map-2">
   <script defer src="workstations.js?v=seat-map-save-1"></script>
   <script defer src="desk-placement.js?v=seat-edit-flow-1"></script>
-  <script defer src="floor-objects.js?v=hall-route-1"></script>
+  <script defer src="floor-objects.js?v=seat-map-2"></script>
   <script defer src="floor-layouts.js?v=lobby-guide-1"></script>
   <script defer src="floor-plan.js?v=lobby-guide-1"></script>
   <script defer src="seat-spots.js?v=touch-edit-2"></script>
   <script defer src="assets/floor-chairs.js"></script>
   <script defer src="assets/floor-worktops.js"></script>
-  <script defer src="floor-navigation.js?v=route-stroke-1"></script>
-  <script defer src="map-view.js?v=route-stroke-1"></script>
+  <script defer src="map-view.js?v=seat-map-2"></script>
   <script defer src="desk-groups.js?v=seat-edit-flow-1"></script>
   <script defer src="layout-editor.js?v=seat-edit-flow-1"></script>
   <script defer src="seat-sync.js?v=seat-focus-1"></script>
@@ -25,7 +24,7 @@
   <script defer src="batch-entry.js?v=seat-focus-1"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
   <script defer src="seat-number-draft.js?v=seat-map-save-1"></script>
-  <script defer src="seat-inspector.js?v=route-stroke-1"></script>
+  <script defer src="seat-inspector.js?v=seat-map-2"></script>
   <script defer src="app.js?v=seat-focus-1"></script>
 </head>
 <body data-mode="find">
@@ -33,7 +32,6 @@
       <symbol id="i-floor" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/></symbol>
       <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
       <symbol id="i-pin" viewBox="0 0 24 24"><path d="M18.7 9.5c0 5.4-6.7 11-6.7 11s-6.7-5.6-6.7-11a6.7 6.7 0 1 1 13.4 0Z"/><circle cx="12" cy="9.5" r="2.3"/></symbol>
-      <symbol id="i-directions" viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><path d="M7 18h7a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h11m-4-4 4 4-4 4"/></symbol>
       <symbol id="i-expand" viewBox="0 0 24 24"><path d="M13 4h7v7m-1-6-8 8M5 8v11h11"/></symbol>
       <symbol id="i-turn" viewBox="0 0 24 24"><path d="M19.5 10.5a7.3 7.3 0 1 0-.6 5.4M20 4.7v6.2h-6.2"/></symbol>
       <symbol id="i-snap" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 14h7v7h-7zM14 3h7v7m-7-1 6-6"/></symbol>
@@ -294,10 +292,6 @@
     <section class="map-panel" id="map-panel" aria-label="6층 좌석 지도">
       <div class="map-stage" id="map-stage">
         <canvas id="floor-map" tabindex="0" aria-label="6층 좌석 지도" aria-describedby="map-keyboard"></canvas>
-        <div class="map-directions" id="app-directions" hidden>
-          <button id="seat-route-toggle" type="button" aria-pressed="false" aria-controls="floor-map"><svg class="app-icon" aria-hidden="true"><use href="#i-directions"></use></svg><span>길 안내</span></button>
-          <p id="app-route-status" class="sr-only" role="status"></p>
-        </div>
         <div class="map-tools" role="group" aria-label="지도 조작">
           <button type="button" class="icon-button" id="zoom-in" aria-label="확대" title="확대"><span class="icon icon-plus" aria-hidden="true"></span></button>
           <button type="button" class="icon-button" id="zoom-out" aria-label="축소" title="축소"><span class="icon icon-minus" aria-hidden="true"></span></button>
