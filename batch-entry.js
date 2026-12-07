@@ -1,5 +1,5 @@
 const batchUI = Object.fromEntries([
-  "open", "dialog", "close", "form", "list", "problem", "tools", "next", "progress", "zone", "skip", "stop", "message", "number"
+  "open", "dialog", "close", "form", "list", "problem", "tools", "next", "progress", "zone", "skip", "stop", "message", "number", "zone-toggle"
 ].map(name => [name, document.getElementById(`batch-${name}`)]));
 
 const batchDraftKey = "seat-finder-v2:batch-draft:1";
@@ -118,9 +118,12 @@ function renderBatchEntry() {
   batchUI.progress.textContent = sequence ? `${batch.saved}석 등록` : active ? `${batch.index + 1} / ${batch.list.length}` : "";
   batchUI.number.hidden = !sequence;
   batchUI.number.disabled = state.busy;
+  batchUI["zone-toggle"].hidden = !sequence || !active;
+  batchUI["zone-toggle"].disabled = state.busy;
   if (sequence) {
     if (batchUI.number.value !== batch.nextCode) batchUI.number.value = batch.nextCode;
     batchUI.zone.value = batch.zone;
+    renderEditorZoneToggle(batchUI["zone-toggle"], batch.zone);
   }
   batchUI.zone.hidden = !active;
   batchUI.skip.hidden = sequence || !active;
@@ -241,9 +244,11 @@ function bindBatchEntry() {
     rememberBatchDraft(state.batch);
     showMessage(batchUI.message, "");
   });
+  bindEditorZoneToggle(batchUI["zone-toggle"], batchUI.number, batchUI.zone);
   batchUI.zone.addEventListener("change", () => {
     if (!state.batch || state.busy) return;
     state.batch.zone = batchUI.zone.value;
+    if (state.batch.mode === "sequence") renderEditorZoneToggle(batchUI["zone-toggle"], state.batch.zone);
     rememberBatchDraft(state.batch);
   });
   batchUI.skip.addEventListener("click", () => {

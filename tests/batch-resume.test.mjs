@@ -5,6 +5,9 @@ import { randomUUID } from "node:crypto";
 import { runInNewContext } from "node:vm";
 
 const source = readFileSync(new URL("../batch-entry.js", import.meta.url), "utf8");
+const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+const zoneControls = app.slice(app.indexOf("function keepInputFocusOnPress("), app.indexOf("keepInputFocusOnPress(ui.searchZoneToggle")) +
+  app.slice(app.indexOf("function renderEditorZoneToggle("), app.indexOf("function updateRegisterNumber("));
 const noop = () => {};
 
 function fixture() {
@@ -14,11 +17,16 @@ function fixture() {
   const state = { floor: "8", seats: [], mode: "register" }, auth = { canEdit: true, status: "ready" };
   const get = id => {
     if (!nodes.has(id)) nodes.set(id, { value: "", addEventListener(type, fn) { this[type] = fn; },
-      showModal() { this.open = true; }, close() { this.open = false; }, reset: noop, replaceChildren: noop, focus: noop });
+      setAttribute(name, value) { this[name] = value; },
+      dispatchEvent(event) { this[event.type](event); },
+      get selectedIndex() { return this.options.findIndex(o => o.value === this.value); },
+      set selectedIndex(index) { this.value = this.options[index].value; },
+      replaceChildren(...options) { this.options = options; },
+      showModal() { this.open = true; }, close() { this.open = false; }, reset: noop, focus: noop });
     return nodes.get(id);
   };
   const server = { seats: [], revision: 225 };
-  const api = runInNewContext(source + `
+  const api = runInNewContext(zoneControls + source + `
     bindBatchEntry();
     ({start: () => startBatchEntry({preventDefault(){}}), pick: registerBatchSpot,
       read: readBatchDraft, resume: resumeBatchDraft, undo: rewindBatchRegistration, render: renderBatchEntry})
@@ -26,7 +34,8 @@ function fixture() {
     document: { getElementById: get }, state, seatSync: auth, ui: { canvas: get("canvas"), editorMore: get("editor-more") },
     window: { sessionStorage: storage, addEventListener: (_, fn) => warnings.add(fn),
       removeEventListener: (_, fn) => warnings.delete(fn) },
-    crypto: { randomUUID }, floors: new Map([["8", { zones: ["8N", "8S"] }]]), Option: class {},
+    crypto: { randomUUID }, floors: new Map([["8", { zones: ["8N", "8S"] }]]), Event,
+    Option: class { constructor(text, value) { this.value = value; } },
     setActiveFloor: f => { state.floor = f; }, changeMode: mode => { state.mode = mode; },
     codeText: s => s.normalize("NFKC").trim().toUpperCase(), codeKey: s => s.replace(/[\s-]/g, "").toUpperCase(),
     seatPrefix: /^([1-9]\d*)[ -]*([NS])/,
@@ -150,6 +159,23 @@ function editNext(f, suffix) {
 }
 
 const chair = id => ({ id, zone: "8N", x: 10, y: 20 });
+
+test("the one-tap zone control preserves edited digits in a resumed numeric batch; lists keep their diagram zone choice", () => {
+  const f = fixture(), button = f.get("batch-zone-toggle");
+  f.start();
+  f.api.render();
+  assert.equal(button.hidden, true);
+  assert.equal(f.get("batch-zone").options.length, 3);
+  f.get("batch-stop").click();
+  resumeLegacySequence(f, "015", "8N");
+  editNext(f, "00072");
+  f.api.render();
+  assert.equal(button.hidden, false);
+  assert.equal(button.textContent, "8N");
+  button.click();
+  assert.deepEqual([f.api.read().zone, f.api.read().nextCode, button.textContent], ["8S", "00072", "8S"]);
+  assert.equal(f.server.revision, 225);
+});
 
 test("consecutive registration uses the fixed zone and preserves padding when a suggested number is edited", async () => {
   const f = fixture();

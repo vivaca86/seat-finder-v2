@@ -95,6 +95,18 @@ input[aria-invalid="true"] { border-color: #ad5146; }
 .prefixed-input { display: flex; align-items: stretch; }
 .prefixed-input select { flex: none; min-width: 64px; padding-inline: 8px; border: 1px solid #d3d9e6; border-right: 0; border-radius: 5px 0 0 5px; background: #f3f5fa; color: #354565; font-weight: 700; }
 .prefixed-input select:enabled { cursor: pointer; }
+.editor-zone-toggle { display: none; }
+@media (max-width: 760px), (hover: none) and (pointer: coarse) {
+  .editor-zone-toggle:not([hidden]) {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    flex: none; min-width: 64px; min-height: 44px; padding: 0 8px; border: 1px solid #d3d9e6;
+    border-radius: 5px; background: #f3f5fa; color: #354565; font: inherit; font-weight: 700;
+    cursor: pointer; touch-action: manipulation;
+  }
+  .editor-zone-toggle::after { content: "⇄"; font-size: .8em; }
+  .prefixed-input .editor-zone-toggle { border-right: 0; border-radius: 5px 0 0 5px; }
+  .editor-zone-toggle:not([hidden]) + select { display: none; }
+}
 .prefixed-input input { min-width: 0; border-radius: 0 5px 5px 0; }
 .prefixed-input :focus-visible { outline-offset: -2px; }
 .field-message { margin-top: 9px; color: var(--muted); font-size: .875rem; line-height: 1.52; overflow-wrap: anywhere; }
@@ -282,7 +294,7 @@ body.is-point-entry .map-marker:not(.is-draft) { width: 14px; height: 14px; }
 .map-marker:hover { z-index: 2; }
 .map-marker.is-active, .map-marker.is-draft { z-index: 1; width: 26px; height: 26px; }
 .map-marker.is-active::before { width: 15px; height: 15px; }
-body[data-mode="find"] .map-marker:not(.is-active)::before { display: none; }
+body[data-mode="find"] .map-marker::before { display: none; }
 .map-marker:focus-visible { border-radius: 4px; z-index: 2; }
 .map-marker.is-draft { pointer-events: none; }
 body.is-placing-spot .map-marker { pointer-events: none; }

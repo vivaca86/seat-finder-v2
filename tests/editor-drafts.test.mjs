@@ -28,8 +28,10 @@ function numberDraftFixture() {
   const api = runInNewContext(between(app, "function codeText(", "function legacyArea(") + source("seat-number-draft.js") +
     between(app, "function canLeaveSeatDraft(", "function renderEditorNavigation(") +
     between(app, "function selectDraft(", "function removableSpot(") +
+    between(app, "function setDraftZone(", "function bindEditorZoneToggle(") +
     between(app, "function storeSeatNumber(", "ui.showDelete.addEventListener") +
-    "\n({ readSeatNumberDraft, pausedSeatNumberDraft, rememberSeatNumberDraft, resumeSeatNumberDraft, clearSeatNumberDraft, pickSeatLocation, closeDraft, editSeat, storeSeatNumber, startSeatLocationChange })", {
+    "\n({ readSeatNumberDraft, pausedSeatNumberDraft, rememberSeatNumberDraft, resumeSeatNumberDraft, clearSeatNumberDraft, pickSeatLocation, closeDraft, editSeat, storeSeatNumber, startSeatLocationChange, setDraftZone })", {
+      document: { activeElement: ui.register },
       window: { sessionStorage, addEventListener: (_, f) => warnings.add(f), removeEventListener: (_, f) => warnings.delete(f) },
       state, ui, seatSync, floors: new Map([["8", { zones: ["8N", "8S"], plan }]]), validSeat: s => typeof s.id === "string",
       clearRegisterMessage() {}, renderRegister() {}, renderRegistered() {}, renderPins() {}, focusRegister() {},
@@ -78,6 +80,22 @@ test("registration uses the numeric keypad for proposals and numbers, and preser
   assert.deepEqual([f.ui.register.value, f.ui.register.inputMode, f.state.draft.zone], ["1", "numeric", "8S"]);
   f.api.editSeat({ ...f.original, code: "8N007" }, "touch");
   assert.deepEqual([f.ui.register.value, f.ui.register.inputMode, f.state.draft.zone], ["007", "numeric", "8N"]);
+  assert.deepEqual(f.server.seats, [f.original]);
+});
+
+test("changing registration zone selects the replacement suggestion and leaves a hand-edited number and caret alone", () => {
+  const f = numberDraftFixture(), input = f.ui.register;
+  f.state.seats.push({ zone: "8S", code: "8S-001" });
+  f.state.draft = { zone: "8N", spotId: "p2", autoSuggestedSuffix: "50" };
+  Object.assign(input, { value: "50", selectionStart: 0, selectionEnd: 2, selectionDirection: "backward",
+    setSelectionRange(start, end, dir) { this.selectionStart = start; this.selectionEnd = end; this.selectionDirection = dir; } });
+  f.api.setDraftZone("8S");
+  assert.deepEqual([input.value, input.selectionStart, input.selectionEnd, input.selectionDirection], ["-002", 0, 4, "backward"]);
+  assert.equal(f.ui.registerZoneToggle.textContent, "8S");
+  Object.assign(input, { value: "00470", selectionStart: 2, selectionEnd: 4 });
+  f.api.setDraftZone("8N");
+  assert.deepEqual([input.value, input.selectionStart, input.selectionEnd, input.selectionDirection], ["00470", 2, 4, "backward"]);
+  assert.equal(f.ui.registerPrefix.value, "8N");
   assert.deepEqual(f.server.seats, [f.original]);
 });
 

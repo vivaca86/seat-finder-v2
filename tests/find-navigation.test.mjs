@@ -170,15 +170,15 @@ function searchPage() {
 
 test("an ambiguous short exact code shows all longer candidates and Enter confirms the exact code", () => {
   const b = searchPage();
-  b.showSeatSearch("8N6", false);
+  b.showSeatSearch("8N6");
   assert.equal(b.state.selectedId, null);
   assert.equal(b.state.query, "8N6");
   assert.deepEqual(Array.from(b.findMatches("8N6"), seat => seat.code), ["8N6", "8N60", "8N66"]);
   assert.equal(b.history.entries.length, 0);
-  b.showSeatSearch("8N6", true);
+  b.showSeatSearch("8N6", "submit");
   assert.equal(b.state.selectedId, "8N6");
   assert.equal(new URL(b.location.href).searchParams.get("seat"), "8N6");
-  b.showSeatSearch("8N60", false);
+  b.showSeatSearch("8N60");
   assert.equal(b.state.selectedId, "8N60");
 });
 
@@ -186,15 +186,15 @@ test("a zone and partial number can show longer candidates even when the short c
   const b = searchPage();
   b.state.seats = ["7N40", "7N41", "7S4"].map(code => ({ code, id: code }));
   for (const query of ["7", "7N", "4", "7N9"]) {
-    b.showSeatSearch(query, false);
+    b.showSeatSearch(query);
     assert.equal(b.state.query, "");
   }
-  b.showSeatSearch("7N4", false);
+  b.showSeatSearch("7N4");
   assert.equal(b.state.selectedId, null);
   assert.equal(b.state.query, "7N4");
   assert.deepEqual(Array.from(b.findMatches("7N4"), seat => seat.code), ["7N40", "7N41"]);
   assert.equal(b.history.entries.length, 0);
-  b.showSeatSearch("7N40", false);
+  b.showSeatSearch("7N40");
   assert.equal(b.state.selectedId, "7N40");
 });
 
@@ -211,7 +211,7 @@ test("clear and a submitted miss remove the old shareable seat while keeping unr
   assert.equal(b.pendingSeatSearch, null);
   assert.equal(b.location.href, "https://example.test/?v=release&floor=8#guide");
   b.rememberFindAddress("8N66");
-  b.showSeatSearch("8N999", true);
+  b.showSeatSearch("8N999", "submit");
   assert.equal(b.location.href, "https://example.test/?v=release&floor=8#guide");
   assert.equal(b.history.state.findResults.query, "8N999");
   assert.equal(b.state.selectedId, null);
@@ -358,6 +358,42 @@ test("toggling the mobile side does not redirect a side or floor already specifi
     assert.equal(b.state.selectedId, code);
     assert.equal(b.ui.search.value, input);
   }
+});
+
+test("a zone press keeps the active number field, including when results arrive late", () => {
+  for (const ready of [true, false]) {
+    const b = interactiveSearch(["8N007", "8S007"], { ready, side: "N" });
+    const { search, searchZoneToggle } = b.ui;
+    b.ui.canvas.focus = () => assert.fail("Zone changes must keep the search keyboard open");
+    b.ui.searchForm.contains = el => el === search;
+    const press = (type, button = 0) => {
+      const event = Object.assign(new Event(type, { cancelable: true }), { button });
+      searchZoneToggle.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    assert.equal(press("pointerdown"), false);
+    b.document.activeElement = search;
+    b.type("007");
+    assert.equal(press("pointerdown"), true);
+    assert.equal(press("mousedown"), true);
+    assert.equal(press("pointerdown", 2), false);
+    searchZoneToggle.dispatchEvent(new Event("click"));
+    if (!ready) b.arrive();
+    assert.equal(b.state.selectedId, "8S007");
+    assert.equal(search.value, "007");
+    assert.equal(b.document.activeElement, search);
+  }
+});
+
+test("switching zone mid-number keeps the typed prefix even if only one longer number matches", () => {
+  const b = interactiveSearch(["8N11", "8S110"], { side: "N" });
+  b.document.activeElement = b.ui.search;
+  b.type("11");
+  b.ui.searchZoneToggle.dispatchEvent(new Event("click"));
+  assert.equal(b.ui.search.value, "11");
+  assert.equal(b.state.selectedId, null);
+  b.submit();
+  assert.equal(b.state.selectedId, "8S110");
 });
 
 test("a late snapshot never selects the previous number when the visible input has changed", () => {

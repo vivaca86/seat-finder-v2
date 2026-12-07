@@ -96,3 +96,29 @@ test("a draft or removal marker replaces the open chair circle at its position",
   view.drawSeatTargets();
   assert.deepEqual(painted, []);
 });
+
+test("the overview highlights the selected furniture without adding a position dot", () => {
+  const highlights = [];
+  const MapView = runInNewContext(read("map-view.js") + "\nMapView", {
+    boardSize: 1000, paintPart() {},
+    paintFloorPart(ctx, object, selected) { if (selected) highlights.push(object.id); },
+    paintWorkstationChair(ctx, chair, desk, selected) { if (selected) highlights.push(chair.id); }
+  });
+  const ctx = { resetTransform() {}, drawImage() {}, setTransform() {}, beginPath() {}, rect() {},
+    arc() { assert.fail("viewer must not draw a circular position marker"); } };
+  const desk = { id: "desk", kind: "desk", shape: "joined-workstation", spotId: "chair" };
+  const chair = { id: "chair", x: 25, y: 40 }, solo = { id: "solo", x: 70, y: 60 };
+  const parts = [desk];
+  const plan = { seatPart: seat => seat, viewTurns: 0, frame: { width: 1000, height: 1000 }, horizontalScale: 1 };
+  const view = Object.assign(Object.create(MapView.prototype), {
+    miniMap: { clientWidth: 90, clientHeight: 60, getContext: () => ctx }, plan, parts,
+    miniBase: { parts, plan, image: { width: 90, height: 60 } },
+    visibleBoard: () => ({ left: 0, top: 0, right: 1000, bottom: 1000 }), seatPoints: [chair, solo]
+  });
+  for (const [seat, expected] of [[chair, ["desk", "chair"]], [solo, ["solo"]], [null, []]]) {
+    view.activePoint = seat;
+    view.activeSpotId = seat?.id;
+    view.drawMiniMap(1);
+    assert.deepEqual(highlights.splice(0), expected);
+  }
+});

@@ -15,7 +15,7 @@ const ui = {
   registerPanel: byId("register-panel"), registerHeading: byId("register-heading"), registerTitle: byId("register-title"),
   registerForm: byId("register-form"), register: byId("register-code"), registerMessage: byId("register-message"),
   restoreNumberDraft: byId("restore-number-draft"),
-  registerPrefix: byId("register-prefix"), changeLocation: byId("change-seat-location"),
+  registerPrefix: byId("register-prefix"), registerZoneToggle: byId("register-zone-toggle"), changeLocation: byId("change-seat-location"),
   save: byId("save-seat"), cancelEdit: byId("cancel-edit"), showDelete: byId("show-delete"),
   confirm: byId("delete-confirm"), deleteQuestion: byId("delete-question"),
   cancelDelete: byId("cancel-delete"), deleteSeat: byId("delete-seat"),
@@ -734,6 +734,7 @@ function renderRegister() {
     ui.registerPrefix.replaceChildren(...zones.map(zone => new Option(zone, zone)));
   }
   ui.registerPrefix.value = draft.zone;
+  renderEditorZoneToggle(ui.registerZoneToggle, draft.zone);
   renderSaveButton();
   ui.save.disabled = state.busy || awaitingSpot;
   ui.changeLocation.hidden = !draft.id || Boolean(draft.areaId || draft.needsSelection || draft.requestLocationChange);
@@ -1044,6 +1045,7 @@ function setBusy(value) {
   state.busy = value;
   if (!value && state.mode === "register" && seatSync.canEdit === false) changeMode("find");
   ui.registerPrefix.disabled = value;
+  ui.registerZoneToggle.disabled = value;
   ui.register.readOnly = value;
   ui.restoreNumberDraft.disabled = value;
   ui.save.disabled = value || Boolean(state.draft?.areaId || state.draft?.needsSelection);
@@ -1223,24 +1225,25 @@ document.addEventListener("pointerdown", event => {
   if (!ui.floorList.hidden && !ui.floorPicker.contains(event.target)) setFloorMenu(false);
 });
 
-function waitForSeatSearch(query, submitted = false) {
+function waitForSeatSearch(query, action = "input") {
   pendingSeatSearch = query && seatSync.status !== "ready" && !seatSync.records.has(state.floor) ?
-    { query, submitted, floor: state.floor, x: mapView.center.x, y: mapView.center.y, zoom: mapView.zoom } : null;
+    { query, action, floor: state.floor, x: mapView.center.x, y: mapView.center.y, zoom: mapView.zoom } : null;
 }
 
-function showSeatSearch(query, submitted, { showWholeFloor = true, focusMap = true } = {}) {
+function showSeatSearch(query, action = "input", { showWholeFloor = true, focusMap = true } = {}) {
   const matches = requestedFloor(query) ? [] : findMatches(query);
   const exact = matches.length && codeKey(matches[0].code) === query ? matches[0] : null;
-  if (submitted) {
-    const choice = exact ?? (matches.length === 1 ? matches[0] : null);
+  if (action !== "input") {
+    const submitting = action === "submit";
+    const choice = exact ?? ((submitting || document.activeElement !== ui.search) && matches.length === 1 ? matches[0] : null);
     if (choice) {
-      selectSearchResult(choice, { showWholeFloor, focusMap, fillInput: !exact });
+      selectSearchResult(choice, { showWholeFloor, focusMap: submitting && focusMap, fillInput: !exact });
       return;
     }
     // A completed search, including a miss, no longer represents the previously selected seat.
     if (!pendingSeatSearch) rememberFindAddress("", { results: { query, input: ui.search.value, scroll: 0 } });
     presentQuery(query);
-    if (matches.length > 1 && smallScreen.matches && focusMap) ui.search.focus({ preventScroll: true });
+    if (submitting && matches.length > 1 && smallScreen.matches && focusMap) ui.search.focus({ preventScroll: true });
   } else if (exact && matches.length === 1) {
     state.query = query;
     locateSeat(exact, { fillInput: false, showWholeFloor: showWholeFloor && state.selectedId !== exact.id });
@@ -1281,7 +1284,7 @@ function updateSearchInput() {
   const floor = seatPrefix.exec(query)?.[1];
   if (floor) setActiveFloor(floor);
   waitForSeatSearch(query);
-  showSeatSearch(query, false);
+  showSeatSearch(query);
 }
 ui.search.addEventListener("input", updateSearchInput);
 ui.search.addEventListener("compositionend", updateSearchInput);
@@ -1292,12 +1295,21 @@ function changeSearchZone() {
     pendingFindAddress = null;
     ui.search.removeAttribute("aria-invalid");
     showMessage(ui.searchMessage, "");
-    waitForSeatSearch(query, true);
-    showSeatSearch(query, true, { focusMap: false });
+    waitForSeatSearch(query, "zone");
+    showSeatSearch(query, "zone");
   }
   history.replaceState({ ...history.state, findSide: ui.searchZone.value }, "");
 }
 ui.searchZone.addEventListener("change", changeSearchZone);
+function keepInputFocusOnPress(button, input) {
+  // Let click activate the button without dismissing the keyboard during the press.
+  const keepFocus = event => {
+    if (event.button === 0 && document.activeElement === input) event.preventDefault();
+  };
+  button.addEventListener("pointerdown", keepFocus);
+  button.addEventListener("mousedown", keepFocus);
+}
+keepInputFocusOnPress(ui.searchZoneToggle, ui.search);
 ui.searchZoneToggle.addEventListener("click", () => {
   ui.searchZone.value = ui.searchZone.value === "N" ? "S" : "N";
   changeSearchZone();
@@ -1343,8 +1355,8 @@ ui.searchForm.addEventListener("submit", event => {
     }
     const floor = seatPrefix.exec(query)?.[1];
     if (floor) setActiveFloor(floor);
-    waitForSeatSearch(query, true);
-    showSeatSearch(query, true);
+    waitForSeatSearch(query, "submit");
+    showSeatSearch(query, "submit");
   }
 });
 
@@ -1371,12 +1383,36 @@ function setDraftZone(zone) {
   if (state.draft.autoSuggestedSuffix === ui.register.value && zone !== state.draft.zone) {
     const spot = allSeatSpots().find(item => item.id === state.draft.spotId);
     state.draft.autoSuggestedSuffix = suggestedSeatSuffix(zone, spot);
-    ui.register.value = state.draft.autoSuggestedSuffix;
+    const input = ui.register;
+    if (input.value !== state.draft.autoSuggestedSuffix) {
+      const { selectionStart: start, selectionEnd: end, selectionDirection } = input;
+      const allSelected = start === 0 && end === input.value.length;
+      input.value = state.draft.autoSuggestedSuffix;
+      if (document.activeElement === input) {
+        input.setSelectionRange(start, allSelected ? input.value.length : end, selectionDirection);
+      }
+    }
   }
   state.draft.zone = zone;
   state.draft.keepZone = true;
   ui.registerPrefix.value = zone;
+  renderEditorZoneToggle(ui.registerZoneToggle, zone);
   renderPins();
+}
+
+function renderEditorZoneToggle(button, zone) {
+  const next = floors.get(state.floor).zones.find(other => other !== zone);
+  button.textContent = zone;
+  button.setAttribute("aria-label", `좌석 번호 구역 ${zone}, ${next}로 전환`);
+}
+
+function bindEditorZoneToggle(button, input, select) {
+  keepInputFocusOnPress(button, input);
+  button.addEventListener("click", () => {
+    if (button.disabled || select.disabled || select.options.length !== 2) return;
+    select.selectedIndex = 1 - select.selectedIndex;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 }
 
 function updateRegisterNumber(event) {
@@ -1395,6 +1431,7 @@ ui.register.addEventListener("focus", () => {
 });
 ui.register.addEventListener("input", updateRegisterNumber);
 ui.register.addEventListener("compositionend", updateRegisterNumber);
+bindEditorZoneToggle(ui.registerZoneToggle, ui.register, ui.registerPrefix);
 ui.registerPrefix.addEventListener("change", () => {
   clearRegisterMessage();
   setDraftZone(ui.registerPrefix.value);
@@ -1580,7 +1617,7 @@ function renderUpdatedSeatData() {
   if (pending && (seatSync.records.has(state.floor) || seatSync.status === "ready")) {
     pendingSeatSearch = null;
     if (state.mode === "find" && pending.floor === state.floor && pending.query === currentSeatSearch()) {
-      showSeatSearch(pending.query, pending.submitted, {
+      showSeatSearch(pending.query, pending.action, {
         showWholeFloor: pending.zoom === mapView.zoom && pending.x === mapView.center.x && pending.y === mapView.center.y,
         focusMap: ui.searchForm.contains(document.activeElement)
       });

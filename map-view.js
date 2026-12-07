@@ -935,11 +935,18 @@ class MapView {
     ctx.beginPath();
     ctx.rect(clamp(view.left), clamp(view.top), clamp(view.right) - clamp(view.left), clamp(view.bottom) - clamp(view.top));
     paintPart(ctx, "#284ee812", "#7d96da", .7 * ratio / pixels);
-    const anchor = this.rotationPart ?? (this.activePoint && this.plan.toBoard(this.activePoint));
-    if (anchor) {
+    if (this.rotationPart) {
       ctx.beginPath();
-      ctx.arc(anchor.x, anchor.y, 3.25 * ratio / pixels, 0, 2 * Math.PI);
+      ctx.arc(this.rotationPart.x, this.rotationPart.y, 3.25 * ratio / pixels, 0, 2 * Math.PI);
       paintPart(ctx, planInk.edit, "#fff", ratio / pixels);
+    } else if (this.activeSpotId) {
+      const spot = this.seatPoints.find(point => point.id === this.activeSpotId);
+      if (!spot) return;
+      const chair = this.plan.seatPart(spot);
+      const desk = parts.find(part => part.kind === "desk" && part.spotId === spot.id);
+      if (desk) paintFloorPart(ctx, desk, true);
+      if (desk?.shape === "joined-workstation") paintWorkstationChair(ctx, chair, desk, true);
+      else paintFloorPart(ctx, chair, true);
     }
   }
 
