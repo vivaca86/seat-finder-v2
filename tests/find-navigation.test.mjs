@@ -21,7 +21,7 @@ function browser(url, navigationType = "navigate") {
     replaceState(data, _, to) { this.state = data; if (to !== undefined) location.href = String(to); }
   };
   const ui = { search: Object.assign(new EventTarget(), { value: "" }), searchZone: Object.assign(new EventTarget(), { value: "N" }),
-    searchZoneToggle: new ZoneToggle(), searchMessage: {} };
+    searchZoneToggle: new ZoneToggle(), searchKeyboard: new ZoneToggle(), searchMessage: {} };
   const window = Object.assign(new EventTarget(), { location, performance: { getEntriesByType: () => [{ type: navigationType }] } });
   const timers = [];
   const context = {
@@ -272,6 +272,28 @@ test("live numeric input and Enter use only the chosen side; a complete seat num
   assert.equal(b.state.selectedId, "9N006");
   assert.equal(b.ui.searchZone.value, "S");
   assert.equal(b.ui.search.value, "9n-006");
+});
+
+test("mobile search opens with a numeric keypad and can switch to enter a full seat code", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /<input id="search-code"[^>]*type="text"[^>]*inputmode="numeric"/);
+  const b = interactiveSearch(["8S007", "9N007"]);
+  const { search, searchKeyboard, clearSearch } = b.ui;
+  search.inputMode = "numeric";
+  search.focus = () => { b.document.activeElement = search; };
+  search.blur = () => { b.document.activeElement = null; };
+  for (const mode of ["text", "numeric", "text"]) {
+    searchKeyboard.dispatchEvent(new Event("click"));
+    assert.equal(search.inputMode, mode);
+    assert.equal(b.document.activeElement, search);
+  }
+  b.type("9N007");
+  b.submit();
+  assert.equal(b.state.selectedId, "9N007");
+  clearSearch.dispatchEvent(new Event("click"));
+  assert.equal(search.inputMode, "numeric");
+  assert.equal(search.value, "");
+  assert.equal(searchKeyboard.textContent, "ABC");
 });
 
 test("an arriving and a later unchanged snapshot preserve shorthand for live and submitted searches", () => {

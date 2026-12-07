@@ -422,6 +422,11 @@ body[data-mode="register"] .search-wrap { display: none; }
 .search-field input::placeholder { color: #596783; }
 .search-field input:focus-visible { outline: 0; }
 .search-field .icon-button { flex: none; width: 44px; height: 44px; color: #536381; }
+#search-keyboard { display: none; font-size: 12px; font-weight: 650; }
+@media (max-width: 760px), (hover: none) and (pointer: coarse) {
+  .search-field:has(#clear-search[hidden]) #search-keyboard { display: grid; }
+  .search-field kbd { display: none; }
+}
 #clear-search .app-icon { display: block; width: 20px; height: 20px; stroke-width: 2; }
 #clear-search:focus-visible { outline-offset: -3px; }
 @media (min-width: 761px) {

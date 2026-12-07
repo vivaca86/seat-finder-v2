@@ -68,6 +68,19 @@ test("each free chair starts its own number and zone, while a repeat tap keeps t
   assert.deepEqual(f.state.seats, before);
 });
 
+test("registration uses the numeric keypad for proposals and numbers, and preserves editable legacy suffixes", () => {
+  const f = numberDraftFixture();
+  f.state.draft = null;
+  const existing = { ...f.original, code: "8N-00A" };
+  f.api.editSeat(existing, "touch");
+  assert.deepEqual([f.ui.register.value, f.ui.register.inputMode, f.state.draft.zone], ["-00A", "text", "8N"]);
+  f.api.pickSeatLocation({ id: "south-free", zone: "8S", x: 32, y: 12 }, "touch");
+  assert.deepEqual([f.ui.register.value, f.ui.register.inputMode, f.state.draft.zone], ["1", "numeric", "8S"]);
+  f.api.editSeat({ ...f.original, code: "8N007" }, "touch");
+  assert.deepEqual([f.ui.register.value, f.ui.register.inputMode, f.state.draft.zone], ["007", "numeric", "8N"]);
+  assert.deepEqual(f.server.seats, [f.original]);
+});
+
 test("a number survives a reload in this tab, requires editor access, and remains uncommitted until saved", () => {
   const f = numberDraftFixture();
   f.api.rememberSeatNumberDraft();
@@ -201,11 +214,12 @@ test("a changed number after an unknown save result updates the same row and a t
 
 test("resuming a selected chair recognizes its unchanged suggestion and never treats a manual value as automatic", () => {
   for (const changedTarget of [false, true]) {
-    for (const typed of [false, true]) {
+    for (const value of ["-009", "087", "B-087"]) {
       const f = numberDraftFixture();
+      const typed = value !== "-009";
       f.state.draft = { ...f.points[1], id: null, spotId: "p2", pickedSpot: true, zone: "8S",
         keepZone: true, autoSuggestedSuffix: "-009" };
-      f.ui.register.value = typed ? "087" : "-009";
+      f.ui.register.value = value;
       f.api.rememberSeatNumberDraft();
       if (changedTarget) f.points[1].y += 4;
       f.reload();
@@ -214,7 +228,8 @@ test("resuming a selected chair recognizes its unchanged suggestion and never tr
       f.api.resumeSeatNumberDraft(saved);
       assert.equal(Boolean(f.state.draft.needsSelection), changedTarget);
       assert.equal(f.state.draft.autoSuggestedSuffix, typed ? undefined : "-009");
-      assert.equal(f.ui.register.value, typed ? "087" : "-009");
+      assert.equal(f.ui.register.value, value);
+      assert.equal(f.ui.register.inputMode, value === "B-087" ? "text" : "numeric");
     }
   }
 });

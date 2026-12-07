@@ -11,6 +11,7 @@ const ui = {
   registerPageTitle: byId("register-page-title"),
   findPanel: byId("find-panel"), searchForm: byId("search-form"), search: byId("search-code"), searchZone: byId("search-zone"),
   searchZoneToggle: byId("search-zone-toggle"), clearSearch: byId("clear-search"), searchMessage: byId("search-message"), result: byId("search-result"),
+  searchKeyboard: byId("search-keyboard"),
   registerPanel: byId("register-panel"), registerHeading: byId("register-heading"), registerTitle: byId("register-title"),
   registerForm: byId("register-form"), register: byId("register-code"), registerMessage: byId("register-message"),
   restoreNumberDraft: byId("restore-number-draft"),
@@ -896,6 +897,7 @@ function selectDraft(location, value, pointerType) {
   state.confirming = false;
   state.selectedId = null;
   ui.register.value = value;
+  ui.register.inputMode = value !== location.autoSuggestedSuffix && /\D/.test(value.normalize("NFKC")) ? "text" : "numeric";
   rememberSeatNumberDraft();
   clearRegisterMessage();
   showMessage(ui.spotMessage, "");
@@ -1338,7 +1340,20 @@ ui.searchForm.addEventListener("submit", event => {
   }
 });
 
+function setSearchKeyboard(mode) {
+  ui.search.inputMode = mode;
+  const numeric = mode === "numeric";
+  ui.searchKeyboard.textContent = numeric ? "ABC" : "123";
+  ui.searchKeyboard.setAttribute("aria-label", numeric ? "문자 키보드로 전환" : "숫자 키패드로 전환");
+}
+
+ui.searchKeyboard.addEventListener("click", () => {
+  if (document.activeElement === ui.search) ui.search.blur();
+  setSearchKeyboard(ui.search.inputMode === "numeric" ? "text" : "numeric");
+  ui.search.focus({ preventScroll: true });
+});
 ui.clearSearch.addEventListener("click", () => {
+  setSearchKeyboard("numeric");
   clearFindSearch();
   ui.search.focus();
 });
