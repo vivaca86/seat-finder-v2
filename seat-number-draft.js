@@ -100,6 +100,136 @@ function nearbySeatNumber(spot, examples, occupied, plan) {
   return best;
 }
 
+// Follow the exterior of physically joined worktops. The chair faces the curved
+// edge between straight joints 2 and 3, irrespective of the desk's rotation.
+const numberingContours = new WeakMap();
+function workstationSeatContours(parts) {
+  if (numberingContours.has(parts)) return numberingContours.get(parts);
+  const desks = parts.filter(p => p.kind === "desk" && p.shape === "joined-workstation");
+  const links = desks.map(() => []), edges = [], uncertain = new Set();
+  desks.forEach((desk, i) => {
+    deskGeometry(desk).joints.forEach(([p, q], joint) => {
+      edges.push({ i, edge: joint === 3 ? 4 : joint, p, q, x: (p.x + q.x) / 2 });
+    });
+  });
+  edges.sort((a, b) => a.x - b.x);
+  const near = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) <= 0.22;
+  edges.forEach((a, i) => {
+    for (let j = i + 1; j < edges.length && edges[j].x - a.x <= 0.22; j++) {
+      const b = edges[j];
+      if (a.i === b.i || !near(a.p, b.q) || !near(a.q, b.p)) continue;
+      if (links[a.i][a.edge] || links[b.i][b.edge]) {
+        for (const end of [a, b, links[a.i][a.edge], links[b.i][b.edge]]) if (end) uncertain.add(end.i);
+      } else {
+        links[a.i][a.edge] = b;
+        links[b.i][b.edge] = a;
+      }
+    }
+  });
+  const seen = new Set(), contours = new Map();
+  desks.forEach((desk, start) => {
+    if (seen.has(start)) return;
+    let i = start, edge = 3, ambiguous = false;
+    const ids = [];
+    for (let step = 0; step <= desks.length * 5; step++) {
+      if (uncertain.has(i)) ambiguous = true;
+      if (edge === 3) {
+        if (seen.has(i)) {
+          if (!ambiguous && i === start && ids.length >= 2 && ids.every(Boolean) && new Set(ids).size === ids.length) {
+            for (const id of ids) contours.set(id, ids);
+          }
+          break;
+        }
+        seen.add(i);
+        ids.push(desks[i].spotId);
+      }
+      edge = (edge + 1) % 5;
+      const link = links[i][edge];
+      if (link) { i = link.i; edge = link.edge; }
+    }
+  });
+  numberingContours.set(parts, contours);
+  return contours;
+}
+
+function connectedSeatNumber(zone, spot, examples, occupied, plan) {
+  const parts = state.objects ?? plan?.objects;
+  const ring = parts && workstationSeatContours(parts).get(spot.id);
+  if (!ring) return;
+  const points = new Map(allSeatSpots().map(p => [p.id, p]));
+  if (ring.some(id => points.get(id)?.zone !== zone)) return;
+  const size = ring.length, target = ring.indexOf(spot.id);
+  const anchors = [];
+  for (const example of examples) {
+    const seat = example.seat;
+    if (seat.areaId || seat.zone !== zone) continue;
+    let id = seat.spotId;
+    if (!id && Number.isFinite(seat.x) && Number.isFinite(seat.y)) {
+      // Old registrations may lack a link. Only use a uniquely coincident
+      // chair as an anchor, since a nearby tap can belong to another island.
+      const coincident = [...points.values()].filter(p => Math.hypot(p.x - seat.x, p.y - seat.y) <= 1);
+      if (coincident.length === 1) id = coincident[0].id;
+    }
+    const index = ring.indexOf(id);
+    if (index >= 0) anchors.push({ ...example, index });
+  }
+  if (!anchors.length) return;
+  const known = new Set(anchors.map(a => a.value));
+  if (known.size !== anchors.length) return;
+  const wrap = i => (i % size + size) % size;
+  const distance = (a, b) => Math.min(wrap(a - b), wrap(b - a));
+  anchors.sort((a, b) => distance(a.index, target) - distance(b.index, target));
+  const anchor = anchors[0];
+
+  // On the numbered floors the usual break is at the southern end of the
+  // island. When several ends align, start at the easternmost one and follow
+  // its bottom edge. Confirmed numbers and occupied ranges override this tie-break.
+  const positions = ring.map(id => plan.toBoard(points.get(id)));
+  const south = Math.max(...positions.map(p => p.y));
+  const atBottom = p => p.y >= south - 1.5;
+  let start = positions.reduce((best, p, i) =>
+    atBottom(p) && (!atBottom(positions[best]) || p.x > positions[best].x) ? i : best, 0);
+  for (let n = 1; n < size && atBottom(positions[wrap(start + 1)]); n++) start = wrap(start + 1);
+
+  // An exceptional number may have been used on another island. Compare an
+  // unbroken sequence with one that skips that number, using occupied numbers
+  // immediately outside the inferred range to distinguish a skip from a swap.
+  const outside = value => occupied.has(value) && !known.has(value);
+  let best;
+  for (const skip of [false, true]) {
+    const run = new Map([[0, { value: anchor.value, exceptions: 0 }]]);
+    for (const sign of [-1, 1]) {
+      let value = anchor.value, exceptions = 0;
+      for (let i = 1; i < size; i++) {
+        value += BigInt(sign);
+        if (outside(value)) {
+          exceptions++;
+          if (skip) value += BigInt(sign);
+          if (exceptions > 1 || (skip && outside(value))) break;
+        }
+        run.set(sign * i, { value, exceptions });
+      }
+    }
+    for (const direction of anchors.length === 1 ? [1] : [1, -1]) {
+      for (let first = 0; first < size; first++) {
+        const rank = i => wrap(direction * (i - first));
+        const pivot = rank(anchor.index), low = run.get(-pivot), high = run.get(size - 1 - pivot);
+        if (!low || !high || low.value <= 0n) continue;
+        const exceptions = low.exceptions + high.exceptions;
+        if (exceptions > 1 || anchors.some(a => run.get(rank(a.index) - pivot).value !== a.value)) continue;
+        const value = run.get(rank(target) - pivot).value;
+        if (occupied.has(value)) continue;
+        const after = outside(high.value + 1n);
+        const before = outside(low.value - 1n) || (low.value === 1n && after);
+        const openBounds = Number(!before) + Number(!after);
+        const score = (exceptions * 3 + openBounds) * (size + 1) + distance(first, start);
+        if (!best || score < best.score) best = { value, suffix: anchor.suffix, score };
+      }
+    }
+  }
+  return best;
+}
+
 function suggestedSeatSuffix(zone, spot) {
   if (!floors.get(state.floor)?.zones.includes(zone)) return "";
   const key = `seat-finder-v2:last-number:1:${state.floor}:${zone}`;
@@ -122,7 +252,9 @@ function suggestedSeatSuffix(zone, spot) {
       if (suffix) examples.push({ value, suffix, seat });
     }
   }
-  const local = spot && nearbySeatNumber(spot, examples, occupied, floors.get(state.floor).plan);
+  const plan = floors.get(state.floor).plan;
+  const local = spot && (connectedSeatNumber(zone, spot, examples, occupied, plan) ??
+    nearbySeatNumber(spot, examples, occupied, plan));
   if (local) style = local.suffix;
   let next = local?.value ?? (style ? BigInt(style.replace("-", "")) + 1n : 1n);
   while (occupied.has(next)) next++;

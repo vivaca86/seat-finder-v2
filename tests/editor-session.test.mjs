@@ -96,6 +96,43 @@ test("every entry submits its supplied credential; a cleared anonymous identity 
   assert.deepEqual(Object.keys(grants[2].grant).sort(), ["issuedAt", "key"]);
 });
 
+test("parallel save reads archive the actual transaction revision, including after another editor saves", async () => {
+  for (const [revision, conflictingArchive] of [[3, false], [4, false], [4, true]]) {
+    const ready = deferred(), reads = [], writes = new Map();
+    const current = { layout: JSON.stringify({ seats: ["existing"] }), revision, imports: [] };
+    const ref = (parent, ...parts) => ({ id: parts.at(-1), path: [parent?.path, ...parts].filter(Boolean).join("/") });
+    const floor = "sites/seat-finder/floors/6";
+    const tx = {
+      async get(r) {
+        reads.push(r.path);
+        if (r.path === floor) {
+          await ready.promise;
+          return { id: r.id, data: () => current };
+        }
+        const mismatched = r.path === floor + "/history/4" && conflictingArchive;
+        return { id: r.id, data: () => mismatched ? { record: { ...current, layout: "{}" } } : undefined };
+      },
+      set(r, value) { writes.set(r.path, value); }
+    };
+    const { api } = storeFixture({ collection: ref, doc: ref, runTransaction: (_, work) => work(tx) });
+    const pending = api.updateCloudFloor("6", layout => ({ layout: { seats: [...layout.seats, "new"] } }), [], 3);
+    assert.deepEqual(reads, [floor, floor + "/history/3"]);
+    ready.resolve();
+    const result = await pending;
+    if (revision === 4) assert.equal(reads.at(-1), floor + "/history/4");
+    else assert.equal(reads.length, 2);
+    if (conflictingArchive) {
+      assert.ok(result.error);
+      assert.equal(writes.size, 0);
+    } else {
+      assert.equal(writes.get(floor + "/history/" + revision).record, current);
+      assert.equal(writes.get("sites/seat-finder/undo/6").layout, current.layout);
+      assert.equal(writes.get(floor).revision, revision + 1);
+      assert.deepEqual(JSON.parse(result.record.layout).seats, ["existing", "new"]);
+    }
+  }
+});
+
 test("cancelled in-flight submissions and a failed revoke cannot restore the old identity", async () => {
   const { api, auth, grants, behavior } = storeFixture();
   const started = deferred(), finish = deferred();

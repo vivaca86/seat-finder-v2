@@ -12,6 +12,7 @@ function openTab(codes = [], storage = new Map()) {
   const plan = { toBoard: ({ x, y }) => ({ x, y }) };
   const api = runInNewContext(normalization + draft + "\n({ suggestedSeatSuffix, rememberRegisteredNumber })", {
     state, floors: new Map([["8", { zones: ["8N", "8S"], plan }], ["9", { zones: ["9N", "9S"], plan }]]),
+    deskGeometry: desk => ({ joints: desk.joints }), allSeatSpots: () => state.customSpots,
     seatPrefix: /^([1-9]\d*)[ -]*([NS])/,
     window: { sessionStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) } }
   });
@@ -111,4 +112,67 @@ test("at a turn a nearby local range can supply an unused number when its immedi
     numbered("8N40", 150, 150), numbered("8N41", 165, 150), numbered("8N044", 180, 150)];
   f.state.groups = [{ id: "bank", spots: ["empty", "8N42", "8N43"] }];
   assert.equal(f.suggest("8N", openChair), "45");
+});
+
+// Each sector shares two straight joints with its neighbors. The chair lies
+// on the exterior front between its two short ends, just as on a workstation.
+function island(f, { size = 8, rotation = 0, name = "a", x = 0 } = {}) {
+  const origin = { x, y: 0 };
+  const point = (step, radius) => {
+    const angle = (step / size + 0.25) * Math.PI * 2 + rotation;
+    return { x: x + radius * Math.cos(angle), y: radius * Math.sin(angle) };
+  };
+  const spots = Array.from({ length: size }, (_, i) => ({ id: name + i, zone: "8N", ...point(i, 100) }));
+  const desks = spots.map((spot, i) => {
+    const left = point(i - 0.5, 70), right = point(i + 0.5, 70);
+    return { kind: "desk", shape: "joined-workstation", spotId: spot.id,
+      joints: [[right, origin], [origin, left], [left, point(i - 0.35, 79)], [point(i + 0.35, 79), right]] };
+  });
+  f.state.objects = [...f.state.objects ?? [], ...desks.toReversed()];
+  f.state.customSpots = [...f.state.customSpots ?? [], ...spots];
+  return spots;
+}
+
+const register = (spot, suffix) => ({ ...spot, code: spot.zone + suffix, spotId: spot.id });
+
+test("one anchor predicts around the full island, preserving print style, without any other numbered islands", () => {
+  const f = openTab(), chairs = island(f);
+  f.remember("8", "8N9000", "8N");
+  f.state.seats = [register(chairs[2], "-033")];
+  const before = JSON.stringify(f.state);
+  assert.equal(f.suggest("8N", chairs[6]), "-037");
+  assert.equal(f.suggest("8N", chairs[0]), "-031");
+  assert.equal(f.suggest("8S", chairs[6]), "1");
+  assert.equal(JSON.stringify(f.state), before);
+});
+
+test("outer range boundaries and reversed anchors override the usual start and direction on a rotated desk island", () => {
+  const f = openTab(), chairs = island(f, { rotation: 2.3 });
+  const bounds = [numbered("8N30", 900, 0), numbered("8N39", 950, 0)];
+  f.state.seats = [...bounds, register(chairs[1], "32")];
+  assert.equal(f.suggest("8N", chairs[6]), "37");
+  f.state.seats = [...bounds, register(chairs[1], "37"), register(chairs[3], "35")];
+  assert.equal(f.suggest("8N", chairs[6]), "32");
+});
+
+test("a reserved number inside the range can be skipped; a number reassigned on a different island is never suggested", () => {
+  const f = openTab(), chairs = island(f);
+  const external = n => numbered("8N" + n, 900, n);
+  f.state.seats = [30, 35, 40].map(external).concat(register(chairs[1], "32"));
+  assert.equal(f.suggest("8N", chairs[6]), "38");
+  f.state.seats = [30, 35, 39].map(external).concat(register(chairs[1], "32"));
+  assert.equal(f.suggest("8N", chairs[6]), "37");
+  assert.notEqual(f.suggest("8N", chairs[4]), "35");
+});
+
+test("only uniquely coincident legacy chairs anchor an island; a nearby disconnected worktop cannot borrow its sequence", () => {
+  const f = openTab(), a = island(f), b = island(f, { name: "b", x: 202 });
+  f.remember("8", "8N700", "8N");
+  const legacy = { ...register(a[2], "13"), spotId: undefined, x: a[2].x + 0.25 };
+  f.state.seats = [legacy];
+  f.state.groups = [{ id: "combined", spots: [...a, ...b].map(p => p.id) }];
+  assert.equal(f.suggest("8N", a[6]), "17");
+  assert.equal(f.suggest("8N", b[6]), "701");
+  f.state.customSpots.push({ ...a[2], id: "ambiguous" });
+  assert.equal(f.suggest("8N", a[6]), "701");
 });

@@ -159,10 +159,12 @@ export async function listCloudFloorHistory(floor, cursor = null) {
   return { entries, cursor: page.size > historyPageSize ? entries[entries.length - 1].revision : null };
 }
 
-async function writeFloorVersion(transaction, reference, current, result, clearUndo = false) {
+async function writeFloorVersion(transaction, reference, current, result, { clearUndo = false, historySnapshot } = {}) {
   if (current) {
     const history = doc(reference, "history", String(current.revision));
-    const archived = (await transaction.get(history)).data();
+    // A concurrent edit can make the prefetched revision stale on any transaction attempt.
+    const snapshot = historySnapshot?.id === history.id ? historySnapshot : await transaction.get(history);
+    const archived = snapshot.data();
     if (!archived) {
       transaction.set(history, { record: current, archivedAt: serverTimestamp() });
     } else if (archived.record?.layout !== current.layout || archived.record.revision !== current.revision ||
@@ -187,10 +189,15 @@ async function commitFloorChange(floor, update) {
   return result;
 }
 
-export function updateCloudFloor(floor, update, importIds = []) {
+export function updateCloudFloor(floor, update, importIds = [], visibleRevision) {
   const reference = doc(sharedFloors, floor);
   return commitFloorChange(floor, async transaction => {
-    const existing = (await transaction.get(reference)).data();
+    const [floorSnapshot, historySnapshot] = await Promise.all([
+      transaction.get(reference),
+      Number.isSafeInteger(visibleRevision) && visibleRevision > 0
+        ? transaction.get(doc(reference, "history", String(visibleRevision))) : undefined
+    ]);
+    const existing = floorSnapshot.data();
     const imports = existing?.imports ?? [];
     if (importIds.length && imports.includes(importIds[0])) return { record: existing };
     const result = update(existing ? JSON.parse(existing.layout) : null, existing?.revision ?? 0);
@@ -201,7 +208,7 @@ export function updateCloudFloor(floor, update, importIds = []) {
       revision: (existing?.revision ?? 0) + 1
     };
     if (existing && !importIds.length && record.layout === existing.layout) return { ...result, record: existing };
-    return writeFloorVersion(transaction, reference, existing, { ...result, record });
+    return writeFloorVersion(transaction, reference, existing, { ...result, record }, { historySnapshot });
   });
 }
 
@@ -214,7 +221,7 @@ export function undoCloudFloor(floor, revision, emptyLayout, confirmed = false) 
     const ownChange = editorAttempt?.savedRevisions.get(floor) === revision;
     const result = planFloorUndo(existing, previous.data(), revision, emptyLayout, confirmed, ownChange);
     if (!result.record) return result;
-    return writeFloorVersion(transaction, reference, existing, result, true);
+    return writeFloorVersion(transaction, reference, existing, result, { clearUndo: true });
   });
 }
 

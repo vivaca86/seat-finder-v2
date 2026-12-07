@@ -274,7 +274,7 @@ async function updateSeatData(update) {
       layout.groups = normalizeDeskGroups(layout.groups, layout, floor);
       layout.seats.sort((a, b) => codeOrder.compare(a.code, b.code));
       return { ...result, layout };
-    });
+    }, [], seatSync.records.get(floor)?.revision);
     if (!result.error) {
       acceptSharedFloor(floor, result.record);
       if (state.floor === floor) refreshSeatData();
@@ -734,7 +734,7 @@ function renderRegister() {
     ui.registerPrefix.replaceChildren(...zones.map(zone => new Option(zone, zone)));
   }
   ui.registerPrefix.value = draft.zone;
-  ui.save.textContent = draft.id ? "변경 저장" : "저장";
+  renderSaveButton();
   ui.save.disabled = state.busy || awaitingSpot;
   ui.changeLocation.hidden = !draft.id || Boolean(draft.areaId || draft.needsSelection || draft.requestLocationChange);
   ui.changeLocation.disabled = state.busy;
@@ -744,6 +744,7 @@ function renderRegister() {
 
 function renderRegistered() {
   ui.count.textContent = `${state.seats.length}석`;
+  if (!ui.registeredPanel.open) return;
   ui.registeredList.replaceChildren(state.seats.length ? seatList(state.seats, editSeat, state.draft?.id ?? state.selectedId) :
     element("p", "empty-copy", "등록된 좌석이 없습니다."));
 }
@@ -777,17 +778,17 @@ function renderPins() {
   const pointDraft = state.draft?.areaId || state.draft?.needsSelection ? null : state.draft;
   let targets = [];
   const removing = state.spotEdit?.mode === "remove";
-  if (!searching && !state.confirming && !state.photoEdit) {
+  if (!state.confirming && !state.photoEdit) {
     targets = points;
     if (!removing && !editing) {
       const occupied = new Set(pointSeats.filter(seat => seat.id !== pointDraft?.id).map(seat => claimedSpotId(seat, points)));
       targets = points.filter(spot => !occupied.has(spot.id));
     }
   }
-  const labels = searching ? layout.seats.filter(seat => !seat.areaId && seat.id !== selected?.id) : [];
   const pickTouchSeats = !state.confirming && !state.photoEdit && state.spotEdit?.mode !== "add" &&
     !(editing && (state.layoutEdit.action || state.layoutEdit.properties || state.layoutEdit.region));
-  mapView.setSeatLayout(points, targets, !editing, labels, pickTouchSeats);
+  const showTargets = searching ? !selected && (seatSync.status === "ready" || seatSync.records.has(state.floor)) : !editing;
+  mapView.setSeatLayout(points, targets, showTargets, pickTouchSeats);
   mapView.setPhotoReference(state.photoEdit && !photoLayout ? state.photoEdit : null);
   if (photoLayout) mapView.setFloorParts(activeFloorParts(photoLayout), []);
   else renderLayoutDrawing(placement);
@@ -1033,6 +1034,12 @@ function closeDraft(message = "", keepCheckpoint = false) {
   ui.canvas.focus({ preventScroll: true });
 }
 
+function renderSaveButton() {
+  const saving = Boolean(state.busy && state.draft?.pendingSave && !state.confirming);
+  ui.save.textContent = saving ? "저장 중…" : state.draft?.id ? "변경 저장" : "저장";
+  ui.save.setAttribute("aria-busy", String(saving));
+}
+
 function setBusy(value) {
   state.busy = value;
   if (!value && state.mode === "register" && seatSync.canEdit === false) changeMode("find");
@@ -1040,6 +1047,7 @@ function setBusy(value) {
   ui.register.readOnly = value;
   ui.restoreNumberDraft.disabled = value;
   ui.save.disabled = value || Boolean(state.draft?.areaId || state.draft?.needsSelection);
+  renderSaveButton();
   ui.deleteSeat.disabled = value;
   ui.cancelEdit.disabled = value;
   ui.changeLocation.disabled = value;
@@ -1453,12 +1461,12 @@ ui.registerForm.addEventListener("submit", async event => {
     ui.register.focus();
     return;
   }
-  setBusy(true);
-  showMessage(ui.registerMessage, `${code} 저장 중…`);
   const previous = draft.pendingSave;
   const id = previous?.id ?? draft.id ?? crypto.randomUUID();
   const attempt = { id, code, zone, x: draft.x, y: draft.y, spotId: draft.spotId };
   draft.pendingSave = attempt;
+  setBusy(true);
+  showMessage(ui.registerMessage, `${code} 저장 중…`);
   rememberSeatNumberDraft();
   try {
     const { error: writeError, reselect, retryable } = await updateSeatData(layout => {
@@ -1543,6 +1551,7 @@ ui.deleteSeat.addEventListener("click", async () => {
 ui.zoomIn.addEventListener("click", () => mapView.zoomByStep(1.4));
 ui.zoomOut.addEventListener("click", () => mapView.zoomByStep(1 / 1.4));
 ui.reset.addEventListener("click", () => mapView.fit());
+ui.registeredPanel.addEventListener("toggle", renderRegistered);
 
 function renderUpdatedSeatData() {
   const oldSeat = state.mode === "find" && state.seats.find(entry => entry.id === state.selectedId);

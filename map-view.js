@@ -36,7 +36,6 @@ class MapView {
     this.markers = new Map();
     this.seatPoints = [];
     this.seatTargets = [];
-    this.numberLabels = [];
     this.pick = pick;
     this.beginPartDrag = beginPartDrag;
     this.hoverPart = hoverPart;
@@ -104,8 +103,6 @@ class MapView {
 
   touchSeatAt(point) {
     if (!this.pickTouchSeats) return null;
-    const numbered = this.numberAt(point);
-    if (numbered) return { kind: "registered", point: numbered };
     const radius = this.showSeatTargets ? 10 : this.seatTargetRadius + 1;
     const scale = this.scale, scaleX = scale * this.plan.horizontalScale;
     const distance = seat => Math.hypot((seat.x - point.x) * scaleX, (seat.y - point.y) * scale);
@@ -139,17 +136,9 @@ class MapView {
     else this.pick(current.point, "touch");
   }
 
-  numberAt(point) {
-    if (!this.numberLabels?.length) return null;
-    const p = this.toScreen(point);
-    return this.numberLabels.find(label =>
-      Math.abs(label.x - p.x) <= label.w / 2 && Math.abs(label.y - p.y) <= label.h / 2)?.seat;
-  }
-
   setPlan(plan) {
     this.plan = plan;
     this.orientNorth();
-    this.numberLabels = [];
     this.parts = undefined;
     this.fit();
   }
@@ -158,10 +147,8 @@ class MapView {
     if (this.northArrow) this.northArrow.style.transform = `rotate(${this.plan.viewTurns * 90}deg)`;
   }
 
-  setSeatLayout(points, targets, showTargets = true, labels = [], pickTouchSeats = true) {
+  setSeatLayout(points, targets, showTargets = true, pickTouchSeats = true) {
     this.seatPoints = points;
-    this.seatLabels = labels;
-    this.numberLabels = [];
     this.seatTargets = targets;
     this.showSeatTargets = showTargets;
     this.pickTouchSeats = pickTouchSeats;
@@ -546,9 +533,7 @@ class MapView {
         const end = this.screenPoint(event);
         const point = this.toFloor(end);
         if (event.pointerType !== "touch") {
-          const numbered = this.numberAt(point);
-          if (numbered) this.selectMarker(numbered.id, event.pointerType);
-          else this.pick(point, event.pointerType);
+          this.pick(point, event.pointerType);
         }
         else if (touchStart && Math.hypot(end.x - this.downPoint.x, end.y - this.downPoint.y) <= 10) {
           this.pickTouchTap(touchStart, point);
@@ -644,7 +629,9 @@ class MapView {
     ctx.fillStyle = "#fff";
     ctx.strokeStyle = "#576b8c";
     ctx.lineWidth = 1.6 / scale;
+    const covered = this.activePoint?.removal ? this.activePoint.id : this.activeSpotId;
     for (const spot of this.seatTargets) {
+      if (spot.id === covered) continue;
       ctx.beginPath();
       ctx.ellipse(spot.x, spot.y, radiusX, radius, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -974,20 +961,8 @@ class MapView {
     const projection = this.screenProjection(scale);
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.transform(projection.a, projection.b, projection.c, projection.d, projection.e, projection.f);
-    const labels = this.boardScale >= 1.7 ? this.seatLabels ?? [] : [];
-    const reserved = [];
     this.positionMarkers(projection, width, height);
-    if (labels.length) {
-      const origin = this.canvas.getBoundingClientRect();
-      const reserve = rect => reserved.push({ x: rect.left + rect.width / 2 - origin.left,
-        y: rect.top + rect.height / 2 - origin.top, w: rect.width, h: rect.height });
-      for (const { node, label } of this.markers.values()) {
-        if (node.hidden) continue;
-        reserve(node.getBoundingClientRect());
-        if (!label.hidden) reserve(label.getBoundingClientRect());
-      }
-    }
-    const desks = this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview,
+    this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview,
       { activeSpotId: this.activeSpotId, boardScale: this.boardScale, viewport: this.visibleBoard(), mobileScope: this.mobileScope });
     if (this.joinedEdges?.length && !this.availableEdges) {
       ctx.beginPath();
@@ -1003,20 +978,6 @@ class MapView {
     if (this.landmarkArea) this.plan.drawLandmarkArea(ctx, this.landmarkArea);
     this.drawSeatTargets();
     ctx.restore();
-    this.numberLabels = [];
-    if (labels.length) {
-      const visible = [];
-      for (const seat of labels) {
-        const p = projectMapPoint(projection, seat);
-        if (p.x < -60 || p.y < -60 || p.x > width + 60 || p.y > height + 60) continue;
-        const desk = desks.get(seat.spotId);
-        visible.push({ seat, p, desk: desk && projectMapPoint(projection, this.plan.fromBoard(desk)) });
-      }
-      ctx.save();
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      this.numberLabels = paintWorkstationNumbers(ctx, visible, reserved, this.boardScale);
-      ctx.restore();
-    }
     if (this.availableEdges) this.drawWorkstationEdges(ratio, projection);
     this.drawSelectionRegion(ratio);
     this.drawRotationHandle(ratio);

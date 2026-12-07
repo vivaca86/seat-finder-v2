@@ -272,24 +272,19 @@ body.is-point-entry #floor-map:focus-visible ~ .map-crosshair { display: block; 
 .map-footer { min-height: 53px; display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 11px 17px; }
 .map-legend { display: flex; flex-wrap: wrap; gap: 8px 15px; list-style: none; padding: 0; }
 .map-legend li { display: flex; align-items: center; gap: 6px; font-size: .8125rem; font-weight: 700; color: #57637b; white-space: nowrap; }
-.legend-target { width: 11px; height: 11px; border: 1.5px solid #284ee8; border-radius: 50%; background: #fff; }
-.legend-seat { width: 11px; height: 11px; border-radius: 50%; background: var(--accent); border: 2px solid #cbd5fd; }
+.legend-target { width: 11px; height: 11px; border: 1.5px solid #576b8c; border-radius: 50%; background: #fff; }
+.legend-seat { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 .legend-landmark { width: 17px; height: 12px; border-radius: 3px; background: #dce4f9; border: 1px solid #5571b6; }
 
 .map-marker { position: absolute; display: grid; place-items: center; width: 22px; height: 22px; transform: translate(-50%, -50%); border-radius: 50%; border: 0; padding: 0; color: var(--accent); background: transparent; pointer-events: auto; }
-.map-marker::before { content: ""; width: 12px; height: 12px; border-radius: 50%; border: 2px solid white; background: var(--accent); box-shadow: 0 1px 4px #24345759; }
+.map-marker::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
 body.is-point-entry .map-marker:not(.is-draft) { width: 14px; height: 14px; }
-.map-marker:hover, .map-marker:focus-visible { z-index: 2; background: #bacaff99; }
-.map-marker.is-active, .map-marker.is-draft { z-index: 1; width: 26px; height: 26px; background: #dce5ffbb; border: 1px solid #2a4fdc; }
+.map-marker:hover { z-index: 2; }
+.map-marker.is-active, .map-marker.is-draft { z-index: 1; width: 26px; height: 26px; }
 .map-marker.is-active::before { width: 15px; height: 15px; }
-body[data-mode="find"].has-inspected-seat .map-marker:not(.is-active):not(:hover):not(:focus-visible)::before {
-  width: clamp(5px, .55vw, 7px);
-  height: clamp(5px, .55vw, 7px);
-  border-width: 1px;
-  background: #7084a0;
-  box-shadow: none;
-}
-.map-marker.is-draft { pointer-events: none; background: #fff1d9c9; border-color: #9e661f; }
+body[data-mode="find"] .map-marker:not(.is-active)::before { display: none; }
+.map-marker:focus-visible { border-radius: 4px; z-index: 2; }
+.map-marker.is-draft { pointer-events: none; }
 body.is-placing-spot .map-marker { pointer-events: none; }
 .map-marker.is-draft::before { width: 12px; height: 12px; background: #a5651c; }
 .marker-label { position: absolute; bottom: calc(100% + 7px); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(60vw, 270px); background: #284ee8; border: 1px solid #fff; border-radius: 7px; padding: 5px 8px; color: #fff; font: 750 .875rem/1.2 "Segoe UI", sans-serif; overflow-wrap: anywhere; text-align: center; box-shadow: 0 3px 8px #152b7c33; pointer-events: none; }
@@ -297,10 +292,8 @@ body.is-placing-spot .map-marker { pointer-events: none; }
 .map-marker.is-draft .marker-label { background: #794c19; }
 .map-marker.is-draft .marker-label::after { border-top-color: #794c19; }
 .map-marker.is-recent { z-index: 1; }
-.map-marker.is-recent::before { box-shadow: 0 0 0 2px #284ee8, 0 0 0 4px #fff; }
 .map-marker.is-recent .marker-label { background: #263b84; }
 .map-marker.is-recent .marker-label::after { border-top-color: #263b84; }
-.map-marker.is-removal { background: #fae9e4cd; border-color: #ae4137; }
 .map-marker.is-removal::before { background: #ae4137; }
 .map-marker.is-removal .marker-label { background: #96392f; }
 .map-marker.is-removal .marker-label::after { border-top-color: #96392f; }

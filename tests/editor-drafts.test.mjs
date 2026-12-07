@@ -168,12 +168,14 @@ test("standalone creates and renames lock the value while saving and recover the
       finish = () => { assert.equal(fn(f.server), undefined); reject(Error("acknowledgement lost")); };
     });
     const saving = f.save();
+    assert.equal(f.ui.save.textContent, "저장 중…");
     assert.equal(f.ui.register.readOnly, true);
     assert.equal(f.ui.save.disabled, true);
     assert.match(f.messages.at(-1), /8N077 저장 중/);
     const pending = f.api.readSeatNumberDraft().pendingSave;
     finish();
     await saving;
+    assert.equal(f.ui.save.textContent, create ? "저장" : "변경 저장");
     assert.equal(f.ui.register.readOnly, false);
     const rows = structuredClone(f.server.seats);
     assert.equal(rows.find(row => row.id === pending.id).code, "8N077");

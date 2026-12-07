@@ -531,7 +531,7 @@ function bindEditorAccess() {
   });
 }
 
-const seatStoreUrl = "./cloud-store.js?v=shared-undo-1";
+const seatStoreUrl = "./cloud-store.js?v=seat-map-save-1";
 let seatStoreLoadFailed = false, seatStoreConnecting = false;
 let floorSubscription = null, seatRetryTimer = null, seatRetryDelay = 1000;
 
