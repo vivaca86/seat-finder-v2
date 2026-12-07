@@ -28,20 +28,20 @@ function gestureMap() {
   Object.assign(view, {
     canvas, rotationHandle: grip, markerLayer: Object.assign(surface(), { contains: () => false }),
     pointers: new Map(), plan: {}, center: { x: 0, y: 0 }, zoom: 1, toFloor: p => p,
-    touchSeatAt: () => null, numberAt: () => null, pick: () => calls.push("pick"), requestDraw() {},
-    zoomAt: () => calls.push("pinch"), pan: () => calls.push("pan"),
+    touchSeatAt: () => null, pick: () => calls.push("pick"), requestDraw() {},
+    zoomToAt: () => calls.push("pinch"), pan: () => calls.push("pan"),
     beginPartDrag: () => ({ move: () => calls.push("move"), finish: () => calls.push("save"), cancel: () => calls.push("discard") }),
     beginRotationDrag: () => ({ move: () => calls.push("rotate"), cancel: () => calls.push("restore angle") })
   });
   view.bindControls();
-  function send(type, target, x, id = 1, pointerType = "touch") {
-    const event = { target, pointerId: id, pointerType, isPrimary: id === 1, button: 0, clientX: x, clientY: 120, preventDefault() {} };
+  function send(type, target, x, id = 1, pointerType = "touch", y = 120) {
+    const event = { target, pointerId: id, pointerType, isPrimary: id === 1, button: 0, clientX: x, clientY: y, preventDefault() {} };
     if (type === "pointerdown") {
       document.emit(type, event);
       if (target === canvas || target === grip) stage.emit(type, event);
     } else canvas.emit(type, event);
   }
-  return { view, canvas, grip, rect, window, document, frames, send, calls };
+  return { view, canvas, stage, grip, rect, window, document, frames, send, calls };
 }
 
 test("worktop hover uses the latest mouse position and camera, clears over controls, and ignores pen, touch and dragging", () => {
@@ -106,6 +106,68 @@ test("a grip and map finger in either order pinch without leaving a desk or angl
     send("pointerup", canvas, 70);
     assert.deepEqual(calls, [...(gripFirst ? ["rotate", "restore angle"] : ["move", "discard"]), "pinch"]);
   }
+});
+
+test("parallel fingers do not pan or scale; changing their span zooms around the first midpoint", () => {
+  const { view, canvas, send, frames, calls } = gestureMap();
+  Object.assign(view, { zoom: 3,
+    toFloor(p) { return { x: p.x + 400, y: p.y + 500 }; },
+    zoomToAt(zoom, anchor, target) { this.zoom = zoom; calls.push([zoom, anchor.x, anchor.y, target.x, target.y]); }
+  });
+  send("pointerdown", canvas, 70, 1, "touch", 200);
+  send("pointerdown", canvas, 130, 2, "touch", 200);
+  send("pointermove", canvas, 90, 1, "touch", 220);
+  send("pointermove", canvas, 150, 2, "touch", 220);
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.deepEqual(calls.splice(0), [[3, 100, 110, 500, 610]]);
+  send("pointermove", canvas, 180, 2, "touch", 220);
+  send("pointerup", canvas, 180, 2, "touch", 220);
+  frames.shift()();
+  assert.deepEqual(calls.splice(0), [[4.5, 100, 110, 500, 610]]);
+  send("pointermove", canvas, 250);
+  send("pointerup", canvas, 250);
+  assert.deepEqual(calls, []);
+  view.beginPartDrag = () => null;
+  send("pointerdown", canvas, 80);
+  send("pointermove", canvas, 105);
+  send("pointerup", canvas, 105);
+  assert.deepEqual(calls, ["pan"]);
+});
+
+test("a canceled pinch, third contact or mixed pointer never converts to a tap or pending camera edit", () => {
+  for (const interruption of ["pointercancel", "lostpointercapture", "third", "pen"]) {
+    const { canvas, send, frames, calls } = gestureMap();
+    send("pointerdown", canvas, 45);
+    send("pointerdown", canvas, 130, 2, interruption === "pen" ? "pen" : "touch");
+    send("pointermove", canvas, 190, 2);
+    if (interruption === "third") {
+      send("pointerdown", canvas, 250, 3);
+      send("pointerup", canvas, 250, 3);
+    }
+    if (interruption !== "pen" && interruption !== "third") send(interruption, canvas, 190, 2);
+    send("pointerup", canvas, 190, 2);
+    send("pointermove", canvas, 95);
+    send("pointerup", canvas, 95);
+    for (const frame of frames) frame();
+    assert.deepEqual(calls, [], interruption);
+  }
+});
+
+test("wheel over a seat zooms around the cursor; horizontal wheels and wheel during touch do not move the map", () => {
+  const { view, canvas, stage, send, calls } = gestureMap();
+  const marker = {};
+  view.markerLayer.contains = target => target === marker;
+  view.zoomToAt = (value, anchor, target) => calls.push([value, anchor.x, anchor.y, target.x, target.y]);
+  const wheel = (target, deltaY) => stage.emit("wheel", { target, clientX: 62, clientY: 178, deltaY, deltaMode: 1, preventDefault() {} });
+  wheel(marker, -2);
+  assert.deepEqual(calls.splice(0), [[Math.exp(32 * .0016), 62, 88, 62, 88]]);
+  wheel({}, 2);
+  wheel(canvas, 0);
+  send("pointerdown", canvas, 62);
+  wheel(canvas, 2);
+  send("pointercancel", canvas, 62);
+  assert.deepEqual(calls, []);
 });
 
 test("a single grip tolerates its feedback wrapping, but cancels on viewport resize, lost capture or an off-map second finger", () => {

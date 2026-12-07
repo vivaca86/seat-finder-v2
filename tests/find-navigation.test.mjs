@@ -13,6 +13,41 @@ class ZoneToggle extends EventTarget {
   getAttribute(name) { return this.attributes.get(name); }
 }
 
+test("directions follow floor revisions only while the same seat is selected", () => {
+  const inspectorSource = readFileSync(new URL("../seat-inspector.js", import.meta.url), "utf8");
+  const button = Object.assign(new ZoneToggle(), { lastElementChild: {} });
+  const status = { classList: { toggle() {} } };
+  const inspector = { directions: { hidden: true }, "route-status": status };
+  const seat = { id: "seat", code: "8N12" };
+  const records = new Map([["8", { revision: 5 }]]);
+  const paths = [[{ x: 1, y: 1 }, { x: 4, y: 7 }], null];
+  const view = { requestDraw() {} };
+  const api = runInNewContext(`let requestedRoute = null;
+    ${inspectorSource.slice(inspectorSource.indexOf("function renderSeatDirections("), inspectorSource.indexOf("function renderSeatInspector("))}
+    ({ render: renderSeatDirections, start() { requestedRoute = { floor: state.floor, id: "seat" }; } })`, {
+    inspector, routeToggle: button, state: { floor: "8" }, seatSync: { records }, mapView: view,
+    activeFloorParts: () => [], allSeatSpots: () => [], findFloorRoute: () => paths.shift()
+  });
+  api.render(seat);
+  assert.equal(paths.length, 2);
+  api.start();
+  api.render(seat);
+  api.render(seat);
+  assert.equal(paths.length, 1);
+  assert.equal(button.getAttribute("aria-pressed"), "true");
+  records.set("8", { revision: 6 });
+  api.render(seat);
+  assert.equal(view.walkingRoute, null);
+  assert.match(status.textContent, /통로/);
+  api.render(null);
+  assert.equal(inspector.directions.hidden, true);
+  assert.equal(status.textContent, "");
+  assert.equal(button.getAttribute("aria-pressed"), "false");
+  api.render(seat);
+  assert.equal(paths.length, 0);
+  assert.equal(button.lastElementChild.textContent, "길 안내");
+});
+
 function browser(url, navigationType = "navigate") {
   const location = { href: url };
   const state = { mode: "find", floor: "6", seats: [], selectedId: null, query: "" };

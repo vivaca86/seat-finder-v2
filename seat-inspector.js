@@ -1,7 +1,9 @@
 const inspector = Object.fromEntries([
   "seat-title", "seat-context", "seat-location", "nearby", "nearby-section",
-  "overview", "sheet", "sheet-grip", "secondary", "rotate", "edge"
+  "overview", "sheet", "sheet-grip", "secondary", "rotate", "edge", "directions", "route-status"
 ].map(key => [key, document.getElementById(`app-${key}`)]));
+const routeToggle = document.getElementById("seat-route-toggle");
+let requestedRoute = null;
 
 let sheetExpanded = false;
 let pendingSeatEdit = null;
@@ -103,9 +105,38 @@ function batchTaskLabel(batch) {
   return batch.mode === "sequence" ? "연속 등록" : "번호 목록 등록";
 }
 
+function renderSeatDirections(seat) {
+  if (!seat && inspector.directions.hidden) return;
+  inspector.directions.hidden = !seat;
+  if (requestedRoute && (requestedRoute.id !== seat?.id || requestedRoute.floor !== state.floor)) requestedRoute = null;
+  if (requestedRoute) {
+    const revision = seatSync.records.get(state.floor)?.revision ?? 0;
+    if (requestedRoute.revision !== revision) {
+      requestedRoute.path = findFloorRoute(mapView.plan, activeFloorParts(), allSeatSpots(), seat);
+      requestedRoute.revision = revision;
+    }
+  }
+  const path = requestedRoute?.path ?? null;
+  if (mapView.walkingRoute !== path) {
+    mapView.walkingRoute = path;
+    mapView.requestDraw();
+  }
+  const action = path ? "안내 종료" : "길 안내";
+  routeToggle.lastElementChild.textContent = action;
+  routeToggle.setAttribute("aria-pressed", String(Boolean(path)));
+  routeToggle.title = seat ? `엘리베이터 홀에서 ${seat.code}까지 ${action}` : action;
+  routeToggle.setAttribute("aria-label", routeToggle.title);
+  const status = inspector["route-status"];
+  const message = !requestedRoute ? "" : path ? `엘리베이터 홀에서 ${seat.code}까지의 도면 경로입니다.` :
+    "도면에서 이 좌석까지 연결된 통로를 찾지 못했습니다.";
+  status.classList.toggle("sr-only", !requestedRoute || Boolean(path));
+  if (status.textContent !== message) status.textContent = message;
+}
+
 function renderSeatInspector() {
   const finding = state.mode === "find";
   const { selected, seat } = inspectorSelection();
+  renderSeatDirections(finding ? seat : null);
   const area = legacyArea(seat?.areaId);
   const editing = state.layoutEdit;
   const zone = seat?.zone ?? state.draft?.zone;
@@ -220,6 +251,13 @@ function completeEditorEntry(target) {
 }
 
 function bindSeatInspector() {
+  routeToggle.addEventListener("click", () => {
+    const seat = state.mode === "find" && state.seats.find(entry => entry.id === state.selectedId);
+    if (!seat) return;
+    requestedRoute = mapView.walkingRoute ? null : { floor: state.floor, id: seat.id };
+    renderSeatDirections(seat);
+    if (mapView.walkingRoute) mapView.fit();
+  });
   inspector.nearby.addEventListener("click", event => {
     const id = event.target.closest("button")?.dataset.seatId;
     const seat = state.seats.find(entry => entry.id === id);

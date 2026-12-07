@@ -66,10 +66,10 @@ test("a rotated floor fits in view, pans in screen direction and holds its pinch
   const centerPoint = v.toScreen(v.center), stationary = { ...v.center };
   v.pan(24, -15);
   near(v.toScreen(stationary), { x: centerPoint.x + 24, y: centerPoint.y - 15 });
-  const anchor = { x: 114, y: 185 }, end = { x: 129, y: 194 };
+  const anchor = { x: 114, y: 185 };
   const seatAtAnchor = v.toFloor(anchor);
-  v.zoomAt(1.4, anchor, end);
-  near(v.toScreen(seatAtAnchor), end);
+  v.zoomAt(1.4, anchor);
+  near(v.toScreen(seatAtAnchor), anchor);
 });
 
 test("public seat searches show full floor edges, pin picks retain the camera, and editing keeps its close view", () => {
@@ -102,15 +102,11 @@ test("public seat searches show full floor edges, pin picks retain the camera, a
         assert.ok(p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height);
       }
       view.zoomTarget = () => seat;
-      const distance = () => {
-        const p = view.toScreen(seat);
-        return Math.hypot(p.x - width / 2, p.y - height / 2);
-      };
+      const anchor = view.toScreen(seat);
       for (let step = 0; step < 3; step++) {
-        const beforeZoom = distance();
         view.zoomByStep(1.4);
-        assert.ok(distance() < beforeZoom);
         const p = view.toScreen(seat);
+        near(p, anchor);
         assert.ok(p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height);
       }
       view.pan(18, -13);

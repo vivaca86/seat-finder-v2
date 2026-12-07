@@ -437,7 +437,7 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
     return floorPart("seat", x, y, ...floorKinds.seat.size);
   }
 
-  function draw(ctx, seatPoints, parts = objects, selection = [], preview = [], { activeSpotId, boardScale = 1, viewport, mobileScope } = {}) {
+  function draw(ctx, seatPoints, parts = objects, selection = [], preview = [], { activeSpotId, boardScale = 1, viewport, mobileScope, guidingFromHall } = {}) {
     ctx.save();
     ctx.translate(frame.x, frame.y);
     ctx.scale(unitX, unitY);
@@ -469,6 +469,7 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
       else paintFloorPart(ctx, seat, active);
     }
     for (const object of ordered) {
+      if (guidingFromHall && object.label === "엘리베이터 홀") continue;
       if (object.label && !Object.hasOwn(deskProfiles, object.shape) && visible(object, (object.width + object.height) / 2)) {
         paintFloorLabel(ctx, object, boardScale);
       }

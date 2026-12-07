@@ -318,23 +318,21 @@ class MapView {
       this.fit();
       return;
     }
-    const anchor = this.toScreen(seat);
-    // Keep the point visible while bringing it closer to the middle with each + step.
-    const towardCenter = factor > 1 ? 1 - this.zoom / Math.min(this.maxZoom, this.zoom * factor) : 0;
-    this.zoomAt(factor, anchor, {
-      x: anchor.x + (this.width / 2 - anchor.x) * towardCenter,
-      y: anchor.y + (this.height / 2 - anchor.y) * towardCenter
-    });
+    this.zoomAt(factor, this.toScreen(seat));
     this.buttonZoomSeat = seat.id;
   }
 
-  zoomAt(factor, anchor = { x: this.width / 2, y: this.height / 2 }, destination = anchor) {
-    const target = this.toFloor(anchor);
-    const zoom = Math.max(this.minZoom, Math.min(this.maxZoom, this.zoom * factor));
-    const destinationAtZoom = unprojectMapPoint(this.screenProjection(this.fitScale * zoom), destination);
+  zoomAt(factor, anchor = { x: this.width / 2, y: this.height / 2 }) {
+    this.zoomToAt(this.zoom * factor, anchor, this.toFloor(anchor));
+  }
+
+  zoomToAt(value, anchor, target) {
+    const zoom = Math.max(this.minZoom, Math.min(this.maxZoom, value));
+    if (zoom === this.zoom) return;
+    const pointAtZoom = unprojectMapPoint(this.screenProjection(this.fitScale * zoom), anchor);
     this.moveTo({
-      x: this.center.x + target.x - destinationAtZoom.x,
-      y: this.center.y + target.y - destinationAtZoom.y
+      x: this.center.x + target.x - pointAtZoom.x,
+      y: this.center.y + target.y - pointAtZoom.y
     }, zoom);
   }
 
@@ -350,16 +348,17 @@ class MapView {
       event.preventDefault();
       this.adjacentMarker(marker, event.key)?.node.focus({ preventScroll: true });
     });
-    this.canvas.addEventListener("wheel", event => {
+    const stage = this.canvas.parentElement;
+    const isMapSurface = node => node === this.canvas || node === stage || node === this.rotationHandle || this.markerLayer.contains(node);
+    stage.addEventListener("wheel", event => {
+      if (!isMapSurface(event.target)) return;
       event.preventDefault();
-      if (this.pointers.size) return;
+      if (this.pointers.size || !event.deltaY) return;
       if (this.worktopPointer) this.worktopPointer = { clientX: event.clientX, clientY: event.clientY };
-      const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
+      const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.height : 1);
       this.zoomAt(Math.exp(-pixels * 0.0016), this.screenPoint(event));
     }, { passive: false });
 
-    const stage = this.canvas.parentElement;
-    const isMapSurface = node => node === this.canvas || node === stage || node === this.rotationHandle || this.markerLayer.contains(node);
     let touchStart = null, suppressTouchClick = false;
     let frame = null;
     const cancelEdits = () => {
@@ -387,6 +386,13 @@ class MapView {
         cancelEdits();
       }
       return Boolean(frame);
+    };
+    const applyPinch = pinch => {
+      if (!pinch.pending || frame?.pinch !== pinch || !this.checkGestureFrame()) return;
+      pinch.pending = false;
+      const [a, b] = this.pointers.values();
+      const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      this.zoomToAt(pinch.zoom * distance / pinch.distance, pinch.anchor, pinch.target);
     };
     window.addEventListener("resize", this.checkGestureFrame);
     window.addEventListener("blur", () => this.clearWorktopHover());
@@ -416,7 +422,7 @@ class MapView {
       const point = this.screenPoint(event);
       if (this.pointers.size === 0) {
         if (event.pointerType === "touch" && !event.isPrimary) return;
-        frame = { rect: this.canvas.getBoundingClientRect(), viewport: viewportSize(), plan: this.plan,
+        frame = { rect: this.canvas.getBoundingClientRect(), viewport: viewportSize(), plan: this.plan, pointerType: event.pointerType,
           zoom: this.zoom, x: this.center.x, y: this.center.y, scale: this.scale };
         this.downPoint = point;
         this.moved = false;
@@ -435,8 +441,15 @@ class MapView {
         }
       } else if (this.checkGestureFrame()) {
         cancelEdits();
-        // Restoring a grip can change the toolbar height. The pinch starts in its own frame.
-        frame.rect = this.canvas.getBoundingClientRect();
+        if (this.pointers.size === 1 && frame.pointerType === "touch" && event.pointerType === "touch") {
+          // Restoring a grip can change the toolbar height. Anchor against the restored canvas.
+          frame.rect = this.canvas.getBoundingClientRect();
+          const first = this.pointers.values().next().value;
+          const anchor = this.screenPoint({ clientX: (first.clientX + event.clientX) / 2,
+            clientY: (first.clientY + event.clientY) / 2 }, frame.rect);
+          frame.pinch = { anchor, target: this.toFloor(anchor), zoom: this.zoom,
+            distance: Math.max(1, Math.hypot(event.clientX - first.clientX, event.clientY - first.clientY)) };
+        } else frame = null;
       }
       this.pointers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
       this.canvas.setPointerCapture(event.pointerId);
@@ -457,6 +470,15 @@ class MapView {
       }
       if (!this.checkGestureFrame()) return;
       this.pointers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+      if (frame.pinch) {
+        // Sample both fingers together so parallel movement does not flash an intermediate zoom.
+        const pinch = frame.pinch;
+        if (!pinch.pending) {
+          pinch.pending = true;
+          requestAnimationFrame(() => applyPinch(pinch));
+        }
+        return;
+      }
       if (this.rotationDrag) {
         this.rotationDrag.move(event);
         return;
@@ -468,15 +490,7 @@ class MapView {
         return;
       }
       const previous = this.screenPoint(contact, rect);
-      const otherContact = Array.from(this.pointers.entries()).find(([id]) => id !== event.pointerId)?.[1];
-      if (otherContact) {
-        const second = this.screenPoint(otherContact, rect);
-        const oldMid = { x: (previous.x + second.x) / 2, y: (previous.y + second.y) / 2 };
-        const newMid = { x: (next.x + second.x) / 2, y: (next.y + second.y) / 2 };
-        const before = Math.hypot(previous.x - second.x, previous.y - second.y);
-        const after = Math.hypot(next.x - second.x, next.y - second.y);
-        this.zoomAt(after / Math.max(1, before), oldMid, newMid);
-      } else if (this.partDrag) {
+      if (this.partDrag) {
         this.partDrag.move(this.toFloor(next));
       } else if (this.moved) {
         this.pan(next.x - previous.x, next.y - previous.y);
@@ -501,6 +515,11 @@ class MapView {
       if (event.type !== "pointerup") this.clearWorktopHover();
       if (!this.pointers.has(event.pointerId)) return;
       const valid = this.checkGestureFrame();
+      if (valid && frame.pinch) {
+        if (event.type === "pointerup") applyPinch(frame.pinch);
+        // The remaining finger belongs to this pinch until lifted; it cannot start a drag or tap.
+        frame = null;
+      }
       this.pointers.delete(event.pointerId);
       if (this.pointers.size > 0 || !valid) return;
       frame = null;
@@ -886,6 +905,65 @@ class MapView {
     ctx.restore();
   }
 
+  drawWalkingRoute(ratio, projection) {
+    const points = this.walkingRoute.map(point => projectMapPoint(projection, this.plan.fromBoard(point)));
+    const { ctx } = this;
+    ctx.save();
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.lineJoin = ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.strokeStyle = "#3156cf";
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+
+    // Arrow spacing stays legible as the floor rotates or changes scale.
+    let nextArrow = 30;
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i];
+      const length = Math.hypot(b.x - a.x, b.y - a.y);
+      if (!length) continue;
+      const dx = (b.x - a.x) / length, dy = (b.y - a.y) / length;
+      for (; nextArrow < length; nextArrow += 78) {
+        if (nextArrow < 4 || length - nextArrow < 4) continue;
+        const x = a.x + dx * nextArrow, y = a.y + dy * nextArrow;
+        ctx.moveTo(x - 3 * dx - 2 * dy, y - 3 * dy + 2 * dx);
+        ctx.lineTo(x, y);
+        ctx.lineTo(x - 3 * dx + 2 * dy, y - 3 * dy - 2 * dx);
+      }
+      nextArrow -= length;
+    }
+    ctx.stroke();
+
+    const start = points[0];
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, 4.5, 0, 2 * Math.PI);
+    ctx.fillStyle = "#243762";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.font = '600 12px system-ui, sans-serif';
+    const label = "엘리베이터 홀 출발";
+    const labelWidth = Math.ceil(ctx.measureText(label).width) + 12;
+    const labelY = start.y + 17;
+    ctx.beginPath();
+    ctx.roundRect(start.x - labelWidth / 2, labelY - 10, labelWidth, 20, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#fff";
+    ctx.fillText(label, start.x, labelY);
+    ctx.restore();
+  }
+
   drawMiniMap(ratio) {
     const mini = this.miniMap;
     if (!mini || !mini.clientWidth || !mini.clientHeight) return;
@@ -970,7 +1048,8 @@ class MapView {
     ctx.transform(projection.a, projection.b, projection.c, projection.d, projection.e, projection.f);
     this.positionMarkers(projection, width, height);
     this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview,
-      { activeSpotId: this.activeSpotId, boardScale: this.boardScale, viewport: this.visibleBoard(), mobileScope: this.mobileScope });
+      { activeSpotId: this.activeSpotId, boardScale: this.boardScale, viewport: this.visibleBoard(),
+        mobileScope: this.mobileScope, guidingFromHall: Boolean(this.walkingRoute) });
     if (this.joinedEdges?.length && !this.availableEdges) {
       ctx.beginPath();
       for (const seam of this.joinedEdges) {
@@ -985,6 +1064,7 @@ class MapView {
     if (this.landmarkArea) this.plan.drawLandmarkArea(ctx, this.landmarkArea);
     this.drawSeatTargets();
     ctx.restore();
+    if (this.walkingRoute) this.drawWalkingRoute(ratio, projection);
     if (this.availableEdges) this.drawWorkstationEdges(ratio, projection);
     this.drawSelectionRegion(ratio);
     this.drawRotationHandle(ratio);
