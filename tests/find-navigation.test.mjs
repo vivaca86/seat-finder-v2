@@ -26,7 +26,8 @@ test("directions follow floor revisions only while the same seat is selected", (
     ${inspectorSource.slice(inspectorSource.indexOf("function renderSeatDirections("), inspectorSource.indexOf("function renderSeatInspector("))}
     ({ render: renderSeatDirections, start() { requestedRoute = { floor: state.floor, id: "seat" }; } })`, {
     inspector, routeToggle: button, state: { floor: "8" }, seatSync: { records }, mapView: view,
-    activeFloorParts: () => [], allSeatSpots: () => [], findFloorRoute: () => paths.shift()
+    activeFloorParts: () => [], allSeatSpots: () => [], findFloorRoute: () => paths.shift(),
+    buildRouteStroke: (_plan, _parts, _spots, path) => path.map(({ x, y }, i) => ({ op: i ? "L" : "M", x, y }))
   });
   api.render(seat);
   assert.equal(paths.length, 2);
@@ -35,9 +36,11 @@ test("directions follow floor revisions only while the same seat is selected", (
   api.render(seat);
   assert.equal(paths.length, 1);
   assert.equal(button.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(view.walkingStroke, [{ op: "M", x: 1, y: 1 }, { op: "L", x: 4, y: 7 }]);
   records.set("8", { revision: 6 });
   api.render(seat);
   assert.equal(view.walkingRoute, null);
+  assert.equal(view.walkingStroke, null);
   assert.match(status.textContent, /통로/);
   api.render(null);
   assert.equal(inspector.directions.hidden, true);

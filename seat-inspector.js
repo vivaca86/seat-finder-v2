@@ -112,13 +112,16 @@ function renderSeatDirections(seat) {
   if (requestedRoute) {
     const revision = seatSync.records.get(state.floor)?.revision ?? 0;
     if (requestedRoute.revision !== revision) {
-      requestedRoute.path = findFloorRoute(mapView.plan, activeFloorParts(), allSeatSpots(), seat);
+      const parts = activeFloorParts(), spots = allSeatSpots();
+      requestedRoute.path = findFloorRoute(mapView.plan, parts, spots, seat);
+      requestedRoute.stroke = requestedRoute.path && buildRouteStroke(mapView.plan, parts, spots, requestedRoute.path);
       requestedRoute.revision = revision;
     }
   }
   const path = requestedRoute?.path ?? null;
   if (mapView.walkingRoute !== path) {
     mapView.walkingRoute = path;
+    mapView.walkingStroke = requestedRoute?.stroke ?? null;
     mapView.requestDraw();
   }
   const action = path ? "안내 종료" : "길 안내";

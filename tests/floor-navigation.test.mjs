@@ -9,7 +9,7 @@ function bounds(part) {
   return { left: part.x - part.width / 2, right: part.x + part.width / 2,
     top: part.y - part.height / 2, bottom: part.y + part.height / 2 };
 }
-const route = runInNewContext(source + "\nfindFloorRoute", {
+const { route, stroke, clearRouteLine } = runInNewContext(source + "\n({route:findFloorRoute,stroke:buildRouteStroke,clearRouteLine})", {
   boardSize: 200, boardInset: 2,
   floorObstacleGeometry(part) {
     const b = bounds(part);
@@ -94,4 +94,50 @@ test("legacy area routes finish inside the selected region, and require reachabl
   assert.ok(path.at(-1).x >= 120 && path.at(-1).x <= 150 && path.at(-1).y >= 40 && path.at(-1).y <= 62);
   assert.equal(route(plan, [...objects, rectangle("room", 135, 51, 36, 26)], [], target), null);
   assert.equal(route(plan, objects, [], { areaId: "unknown" }), null);
+});
+
+test("a long aisle gets a single centered straight segment with tangent corners and identical route endpoints", () => {
+  const { plan, objects } = example();
+  const path = [{ x: 31, y: 99 }, { x: 88, y: 91 }, { x: 84, y: 128 }, { x: 88, y: 159 }, { x: 148, y: 159 }];
+  const original = structuredClone(path);
+  const commands = stroke(plan, objects, [], path);
+  assert.deepEqual(path, original);
+  assert.equal(commands.map(c => c.op).join(""), "MLQLQL");
+  assert.deepEqual([commands[0].x, commands[0].y, commands.at(-1).x, commands.at(-1).y], [31,99,148,159]);
+  const corners = commands.filter(c => c.op === "Q");
+  assert.equal(corners[0].cy, 99);
+  assert.equal(corners[1].cy, 159);
+  assert.equal(corners[0].cx, corners[1].cx);
+});
+
+test("the rounded stroke stays clear around a tight inside corner and is discarded if a new cabinet closes the lane", () => {
+  const { plan, objects } = example(), obstacle = rectangle("cabinet", 71, 70, 68, 52);
+  const parts = [...objects, obstacle];
+  const path = [{ x: 31, y: 100 }, { x: 108, y: 100 }, { x: 108, y: 38 }];
+  const commands = stroke(plan, parts, [], path), points = [];
+  assert.ok(commands.length >= 3);
+  for (const command of commands) {
+    if (command.op === "Q") {
+      const a = points.at(-1);
+      for (let i = 1; i < 100; i++) {
+        const t = i / 100, u = 1 - t;
+        points.push({ x: u*u*a.x + 2*u*t*command.cx + t*t*command.x, y: u*u*a.y + 2*u*t*command.cy + t*t*command.y });
+      }
+    }
+    points.push(command);
+  }
+  const b = bounds(obstacle);
+  for (const p of samples(points)) {
+    const dx = Math.max(0, b.left - p.x, p.x - b.right), dy = Math.max(0, b.top - p.y, p.y - b.bottom);
+    assert.ok(Math.hypot(dx, dy) >= 1, "the curve crosses the cabinet's walking margin");
+  }
+  assert.equal(stroke(plan, [...parts, rectangle("cabinet", 60, 99, 8, 8)], [], path).length, 0);
+});
+
+test("off-board and non-finite line endpoints cannot address an adjacent grid row", () => {
+  const grid = new Uint8Array(101 * 101);
+  const a = { x: 6, y: 100 };
+  for (const b of [{ x: -2, y: 100 }, { x: 204, y: 100 }, { x: 20, y: -4 }, { x: NaN, y: 10 }, null]) {
+    assert.equal(clearRouteLine(grid, a, b), false);
+  }
 });

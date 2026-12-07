@@ -6,6 +6,8 @@ const routeCells = routeWidth * routeWidth;
 const routeScenes = new WeakMap();
 const routeIndex = (x, y) => Math.round(y / routeStep) * routeWidth + Math.round(x / routeStep);
 const routePoint = id => ({ x: (id % routeWidth) * routeStep, y: Math.floor(id / routeWidth) * routeStep });
+const onRouteBoard = p => Number.isFinite(p?.x) && Number.isFinite(p.y) &&
+  p.x >= 0 && p.x <= boardSize && p.y >= 0 && p.y <= boardSize;
 // Every traversed cell, including its corners, stays clear of the outline.
 const routeMargin = routeStep * Math.SQRT1_2 + 1;
 
@@ -48,6 +50,7 @@ function blockRouteShape(grid, outline) {
 // Visit all grid cells intersected by the segment. At an exact corner both
 // touching cells must be free, the same rule used for a diagonal walking step.
 function clearRouteLine(grid, a, b) {
+  if (!onRouteBoard(a) || !onRouteBoard(b)) return false;
   let x = Math.round(a.x / routeStep), y = Math.round(a.y / routeStep);
   const endX = Math.round(b.x / routeStep), endY = Math.round(b.y / routeStep);
   const dx = b.x - a.x, dy = b.y - a.y, sx = Math.sign(dx), sy = Math.sign(dy);
@@ -225,4 +228,157 @@ function findFloorRoute(plan, parts, spots, destination) {
     if (previous.x !== next.x || previous.y !== next.y) path.push(next);
   }
   return path.length >= 2 ? path : null;
+}
+
+// Approximate clearance from the already expanded obstacle mask. A straight
+// lane in a broad aisle can be centered; narrow aisles always remain usable.
+function aisleClearance(grid) {
+  const distances = Uint8Array.from(grid, cell => cell ? 0 : 18);
+  for (const sign of [1, -1]) {
+    const end = sign === 1 ? routeCells - routeWidth : routeWidth - 1;
+    for (let i = sign === 1 ? routeWidth : routeCells - routeWidth - 1; i !== end; i += sign) {
+      if (!distances[i]) continue;
+      const above = i - sign * routeWidth;
+      distances[i] = Math.min(distances[i], distances[i - sign] + 3, distances[above] + 3,
+        distances[above - 1] + 4, distances[above + 1] + 4);
+    }
+  }
+  return distances;
+}
+
+const routeDistance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+const routeLerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+
+function laneScore(scene, a, b) {
+  const steps = Math.max(1, Math.ceil(routeDistance(a, b) / routeStep));
+  let score = 0;
+  for (let i = 0; i <= steps; i++) {
+    const p = routeLerp(a, b, i / steps);
+    score += scene.clearances[routeIndex(p.x, p.y)];
+  }
+  return score / (steps + 1);
+}
+
+function straightRouteLanes(scene, path) {
+  const pts = path.slice();
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], next = pts[i + 1];
+    const axis = Math.abs(next.x - a.x) > Math.abs(next.y - a.y) ? "x" : "y";
+    const side = axis === "x" ? "y" : "x", sign = Math.sign(next[axis] - a[axis]);
+    let last = i, low = a[side], high = low;
+    while (last + 1 < pts.length) {
+      const p = pts[last], q = pts[last + 1], along = (q[axis] - p[axis]) * sign;
+      const min = Math.min(low, q[side]), max = Math.max(high, q[side]);
+      const across = Math.abs(q[side] - p[side]);
+      if (along <= 0 || across > along * (along <= 10 ? .55 : .27) || max - min > 20) break;
+      low = min; high = max; last++;
+    }
+    if (last === i || Math.abs(pts[last][axis] - a[axis]) < 24) continue;
+    const b = pts[last], before = pts[i - 1], after = pts[last + 1];
+    const center = (low + high) / 2;
+    let best = null, originalLength = 0;
+    for (let k = i; k < last; k++) originalLength += routeDistance(pts[k], pts[k + 1]);
+    function offer(from, to, allowance) {
+      if ((!before && routeDistance(a, from)) || (!after && routeDistance(b, to))) return;
+      if (!clearRouteLine(scene.grid, from, to) || (before && !clearRouteLine(scene.grid, before, from)) ||
+          (after && !clearRouteLine(scene.grid, to, after))) return;
+      const detour = routeDistance(from, to) - originalLength +
+        (before ? routeDistance(before, from) - routeDistance(before, a) : 0) +
+        (after ? routeDistance(to, after) - routeDistance(b, after) : 0);
+      if (detour > allowance) return;
+      const shift = (Math.abs(from[side] - center) + Math.abs(to[side] - center)) / 2;
+      const score = laneScore(scene, from, to) - shift * .15 - Math.max(0, detour) * .25;
+      if (!best || score > best.score) best = { from, to, score };
+    }
+    // At most 12 board units sideways from every point in the original lane.
+    const lanes = !before ? [a[side]] : !after ? [b[side]] : [];
+    if (before && after) {
+      for (let at = Math.ceil((high - 12) / routeStep) * routeStep; at <= low + 12; at += routeStep) lanes.push(at);
+    }
+    for (const at of lanes) {
+      if ((!after && at !== b[side]) || Math.max(at - low, high - at) > 12) continue;
+      offer({ ...a, [side]: at }, { ...b, [side]: at }, 7);
+    }
+    // Offset pillars at opposite ends sometimes prevent an exactly axial
+    // route. A single shallow diagonal can still replace a long zigzag.
+    if (!best && last > i + 1 && originalLength >= 52) {
+      const radius = Math.min(16, Math.ceil(originalLength * .08 / 2) * 2);
+      for (let start = before ? -radius : 0; start <= (before ? radius : 0); start += 2) {
+        for (let end = after ? -radius : 0; end <= (after ? radius : 0); end += 2) {
+          const x = a[side] + start, y = b[side] + end;
+          if (Math.abs(y - x) > originalLength * .15) continue;
+          offer({ ...a, [side]: x }, { ...b, [side]: y }, Math.min(16, originalLength * .07));
+        }
+      }
+    }
+    if (best) pts.splice(i, last - i + 1, best.from, best.to);
+  }
+  // Leave the hall along its center line when its junction with the main
+  // aisle is unobstructed. Keep the first real bend inside the same junction.
+  if (pts.length > 2) {
+    const [a, b, c] = pts;
+    const h = Math.abs(a.x - b.x) > Math.abs(a.y - b.y);
+    const side = h ? "y" : "x", axis = h ? "x" : "y";
+    const along = c[side] - b[side], across = c[axis] - b[axis];
+    if (Math.abs(along) > 24 && Math.abs(across) < Math.abs(along) * .3 && Math.abs(a[side] - b[side]) <= 15) {
+      const cross = { [side]: a[side], [axis]: b[axis] + (a[side] - b[side]) * across / along };
+      if (clearRouteLine(scene.grid, a, cross) && clearRouteLine(scene.grid, cross, c)) pts[1] = cross;
+    }
+  }
+  for (let i = 1; i < pts.length - 1;) {
+    const a = pts[i - 1], b = pts[i], c = pts[i + 1], length = routeDistance(a, c);
+    const detour = routeDistance(a, b) + routeDistance(b, c) - length;
+    const offset = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / (length || 1);
+    if (offset <= 4 && detour <= 3 && clearRouteLine(scene.grid, a, c)) {
+      pts.splice(i, 1);
+      i = Math.max(1, i - 1);
+    } else i++;
+  }
+  return pts;
+}
+
+// A quadratic stays in the convex hull of its control points. Subdivide until
+// each hull's bounding box covers only free cells. This covers the entire arc,
+// including the stretches between samples and the exact tangent endpoints.
+function clearRouteCurve(grid, a, b, c, depth = 0) {
+  const left = Math.ceil(Math.min(a.x, b.x, c.x) / routeStep - .5);
+  const right = Math.floor(Math.max(a.x, b.x, c.x) / routeStep + .5);
+  const top = Math.ceil(Math.min(a.y, b.y, c.y) / routeStep - .5);
+  const bottom = Math.floor(Math.max(a.y, b.y, c.y) / routeStep + .5);
+  for (let row = top; row <= bottom; row++) {
+    for (let col = left; col <= right; col++) {
+      if (grid[row * routeWidth + col] !== 0) {
+        if (depth >= 6) return false;
+        const ab = routeLerp(a, b, .5), bc = routeLerp(b, c, .5), mid = routeLerp(ab, bc, .5);
+        if (grid[routeIndex(mid.x, mid.y)]) return false;
+        return clearRouteCurve(grid, a, ab, mid, depth + 1) && clearRouteCurve(grid, mid, bc, c, depth + 1);
+      }
+    }
+  }
+  return true;
+}
+
+function buildRouteStroke(plan, parts, spots, path) {
+  if (!plan?.toBoard || !Array.isArray(plan.objects) || !Array.isArray(parts) || !Array.isArray(spots) ||
+      !Array.isArray(path) || path.length < 2) return [];
+  const scene = floorRouteScene(plan, parts, spots);
+  if (!scene || path.some((p, i) => i && !clearRouteLine(scene.grid, path[i - 1], p))) return [];
+  scene.clearances ??= aisleClearance(scene.grid);
+  const points = straightRouteLanes(scene, path);
+  const commands = [{ op: "M", ...points[0] }];
+  for (let i = 1; i < points.length - 1; i++) {
+    const a = points[i - 1], b = points[i], c = points[i + 1];
+    const incoming = routeDistance(a, b), outgoing = routeDistance(b, c);
+    let rounded = false;
+    for (let trim = Math.min(12, incoming * .45, outgoing * .45); trim >= .75; trim /= 2) {
+      const from = routeLerp(b, a, trim / incoming), to = routeLerp(b, c, trim / outgoing);
+      if (!clearRouteCurve(scene.grid, from, b, to)) continue;
+      commands.push({ op: "L", ...from }, { op: "Q", cx: b.x, cy: b.y, ...to });
+      rounded = true;
+      break;
+    }
+    if (!rounded) commands.push({ op: "L", ...b });
+  }
+  commands.push({ op: "L", ...points.at(-1) });
+  return commands;
 }

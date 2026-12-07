@@ -23,6 +23,41 @@ function unprojectMapPoint(m, p) {
   return { x: (m.d * dx - m.c * dy) / det, y: (m.a * dy - m.b * dx) / det };
 }
 
+function walkingArrowPath(samples, width) {
+  const arrows = new Path2D(), end = samples.at(-1);
+  if (end.length < 42) return arrows;
+  const count = Math.max(1, Math.round((end.length - 25) / 98));
+  const pointAt = distance => {
+    const index = samples.findIndex(p => p.length >= distance);
+    const a = samples[index - 1], b = samples[index];
+    const t = (distance - a.length) / (b.length - a.length);
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+  };
+  let last = samples[0];
+  for (let i = 1; i <= count; i++) {
+    const ideal = end.length * i / (count + 1);
+    for (const offset of [0, -6, 6, -12, 12]) {
+      const d = ideal + offset;
+      if (d < 15 || end.length - d < 15) continue;
+      const before = pointAt(d - 11), p = pointAt(d), after = pointAt(d + 11);
+      const ax = p.x - before.x, ay = p.y - before.y, bx = after.x - p.x, by = after.y - p.y;
+      // Leave bends and closely returning aisles clear; each arrow sits inside a straight stretch.
+      if (ax * bx + ay * by < .975 * 121 || Math.hypot(p.x - last.x, p.y - last.y) < 16 ||
+          Math.hypot(p.x - end.x, p.y - end.y) < 12) continue;
+      const length = Math.hypot(ax + bx, ay + by), dx = (ax + bx) / length, dy = (ay + by) / length;
+      const wing = (width - 1.7) / 2, tail = width * .68, tip = width * .83;
+      arrows.moveTo(p.x + tip * dx, p.y + tip * dy);
+      arrows.lineTo(p.x - tail * dx - wing * dy, p.y - tail * dy + wing * dx);
+      arrows.lineTo(p.x - .3 * dx, p.y - .3 * dy);
+      arrows.lineTo(p.x - tail * dx + wing * dy, p.y - tail * dy - wing * dx);
+      arrows.closePath();
+      last = p;
+      break;
+    }
+  }
+  return arrows;
+}
+
 class MapView {
   constructor(stage, markerLayer, { plan, pick, selectRegion, zoomChange, zoomTarget, beginPartDrag, hoverPart, worktopHover, ambiguousTouch }) {
     this.canvas = stage.querySelector("canvas");
@@ -905,62 +940,96 @@ class MapView {
     ctx.restore();
   }
 
-  drawWalkingRoute(ratio, projection) {
-    const points = this.walkingRoute.map(point => projectMapPoint(projection, this.plan.fromBoard(point)));
-    const { ctx } = this;
-    ctx.save();
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.lineJoin = ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(points[0].x, points[0].y);
-    for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
-    ctx.strokeStyle = "#fff";
-    ctx.lineWidth = 6;
-    ctx.stroke();
-    ctx.strokeStyle = "#3156cf";
-    ctx.lineWidth = 3.5;
-    ctx.stroke();
-
-    // Arrow spacing stays legible as the floor rotates or changes scale.
-    let nextArrow = 30;
-    ctx.strokeStyle = "#fff";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1], b = points[i];
-      const length = Math.hypot(b.x - a.x, b.y - a.y);
-      if (!length) continue;
-      const dx = (b.x - a.x) / length, dy = (b.y - a.y) / length;
-      for (; nextArrow < length; nextArrow += 78) {
-        if (nextArrow < 4 || length - nextArrow < 4) continue;
-        const x = a.x + dx * nextArrow, y = a.y + dy * nextArrow;
-        ctx.moveTo(x - 3 * dx - 2 * dy, y - 3 * dy + 2 * dx);
-        ctx.lineTo(x, y);
-        ctx.lineTo(x - 3 * dx + 2 * dy, y - 3 * dy - 2 * dx);
+  walkingRouteGraphic(projection) {
+    const path = this.walkingRoute, stroke = this.walkingStroke;
+    const previous = this.routeGraphic;
+    if (previous?.path === path && previous.stroke === stroke && previous.plan === this.plan && previous.scale === this.scale) return previous;
+    if (!path?.length) return null;
+    const origin = this.plan.fromBoard(path[0]);
+    const localPoint = (x, y) => {
+      const p = this.plan.fromBoard({ x, y });
+      return { x: projection.a * (p.x - origin.x) + projection.c * (p.y - origin.y),
+        y: projection.b * (p.x - origin.x) + projection.d * (p.y - origin.y) };
+    };
+    const line = new Path2D(), samples = [{ x: 0, y: 0, length: 0 }];
+    line.moveTo(0, 0);
+    const append = point => {
+      const last = samples.at(-1), length = Math.hypot(point.x - last.x, point.y - last.y);
+      if (length) samples.push({ ...point, length: last.length + length });
+    };
+    for (const command of (stroke?.length ? stroke : path).slice(1)) {
+      const end = localPoint(command.x, command.y);
+      if (command.op === "Q") {
+        const start = samples.at(-1), control = localPoint(command.cx, command.cy);
+        line.quadraticCurveTo(control.x, control.y, end.x, end.y);
+        // Sampling is only for arrow placement; the painted curve uses the verified Bézier itself.
+        const length = Math.hypot(control.x - start.x, control.y - start.y) + Math.hypot(end.x - control.x, end.y - control.y);
+        const n = Math.max(2, Math.ceil(length / 3));
+        for (let k = 1; k <= n; k++) {
+          const t = k / n, u = 1 - t;
+          append({
+            x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
+            y: u * u * start.y + 2 * u * t * control.y + t * t * end.y
+          });
+        }
+      } else {
+        line.lineTo(end.x, end.y);
+        append(end);
       }
-      nextArrow -= length;
     }
-    ctx.stroke();
+    const width = Math.min(6.5, 4.15 + 1.05 * this.boardScale);
+    const arrows = walkingArrowPath(samples, width);
+    this.routeGraphic = { plan: this.plan, scale: this.scale, path, stroke, origin, line, arrows, width,
+      labelAbove: samples.length > 1 && samples[1].y > Math.abs(samples[1].x) * .5 };
+    return this.routeGraphic;
+  }
 
-    const start = points[0];
-    ctx.beginPath();
-    ctx.arc(start.x, start.y, 4.5, 0, 2 * Math.PI);
-    ctx.fillStyle = "#243762";
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.font = '600 12px system-ui, sans-serif';
-    const label = "엘리베이터 홀 출발";
-    const labelWidth = Math.ceil(ctx.measureText(label).width) + 12;
-    const labelY = start.y + 17;
-    ctx.beginPath();
-    ctx.roundRect(start.x - labelWidth / 2, labelY - 10, labelWidth, 20, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = "#fff";
-    ctx.fillText(label, start.x, labelY);
+  drawWalkingRoute(ratio, projection) {
+    const graphic = this.walkingRouteGraphic(projection);
+    if (!graphic) return;
+    const { ctx } = this, { line, arrows, width } = graphic;
+    const start = projectMapPoint(projection, graphic.origin);
+    ctx.save();
+    ctx.setTransform(ratio, 0, 0, ratio, start.x * ratio, start.y * ratio);
+    ctx.lineJoin = ctx.lineCap = "round";
+    for (const [color, track] of [
+      ["#ffffff", width + 2.6], ["#1749a3", width + .9], ["#3274e5", width - .9]
+    ]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = track;
+      ctx.stroke(line);
+    }
+    ctx.fillStyle = "#e4f4ff";
+    ctx.fill(arrows);
+
+    if (start.x >= 0 && start.y >= 0 && start.x <= this.width && start.y <= this.height) {
+      ctx.font = '650 11px system-ui, sans-serif';
+      const label = "엘리베이터 홀 출발", w = Math.ceil(ctx.measureText(label).width) + 14;
+      const top = start.y + 28 > this.height || (graphic.labelAbove && start.y >= 29) ? -28 : 8;
+      const left = Math.max(3 - start.x, Math.min(this.width - start.x - w - 3, -w / 2));
+      ctx.strokeStyle = "#849dcb";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, top < 0 ? top + 20 : top);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(left, top, w, 20, 6);
+      ctx.fillStyle = "#f9fcff";
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#23447c";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, left + w / 2, top + 10);
+      ctx.beginPath();
+      ctx.arc(0, 0, width * .65 + .5, 0, Math.PI * 2);
+      ctx.fillStyle = "#fff";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#1749a3";
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
