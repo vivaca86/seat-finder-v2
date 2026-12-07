@@ -10,7 +10,7 @@ const ui = {
   mode: byId("switch-mode"), modeLabel: byId("switch-mode-label"),
   registerPageTitle: byId("register-page-title"),
   findPanel: byId("find-panel"), searchForm: byId("search-form"), search: byId("search-code"), searchZone: byId("search-zone"),
-  clearSearch: byId("clear-search"), searchMessage: byId("search-message"), result: byId("search-result"),
+  searchZoneToggle: byId("search-zone-toggle"), clearSearch: byId("clear-search"), searchMessage: byId("search-message"), result: byId("search-result"),
   registerPanel: byId("register-panel"), registerHeading: byId("register-heading"), registerTitle: byId("register-title"),
   registerForm: byId("register-form"), register: byId("register-code"), registerMessage: byId("register-message"),
   restoreNumberDraft: byId("restore-number-draft"),
@@ -409,6 +409,12 @@ function finishFindAddress() {
   }
 }
 
+function renderSearchZoneToggle() {
+  const side = ui.searchZone.value;
+  ui.searchZoneToggle.textContent = side;
+  ui.searchZoneToggle.setAttribute("aria-label", `검색 구역 ${side}, ${side === "N" ? "S" : "N"}로 전환`);
+}
+
 function restoreFindAddress(event, reload = false) {
   const url = new URL(location.href);
   if (url.searchParams.get("editor-upgrade") === "2") return;
@@ -428,6 +434,7 @@ function restoreFindAddress(event, reload = false) {
   const valid = floors.has(number);
   const floor = valid ? number : initialFloor;
   ui.searchZone.value = history.state?.findSide === "S" ? "S" : "N";
+  renderSearchZoneToggle();
   chooseFloor(floor, { restoring: true });
   if (!reload) rememberReloadFloor();
   if (reload) {
@@ -1268,7 +1275,8 @@ function updateSearchInput() {
 }
 ui.search.addEventListener("input", updateSearchInput);
 ui.search.addEventListener("compositionend", updateSearchInput);
-ui.searchZone.addEventListener("change", () => {
+function changeSearchZone() {
+  renderSearchZoneToggle();
   if (/^\d+$/.test(codeKey(ui.search.value))) {
     const query = currentSeatSearch();
     pendingFindAddress = null;
@@ -1278,6 +1286,11 @@ ui.searchZone.addEventListener("change", () => {
     showSeatSearch(query, true, { focusMap: false });
   }
   history.replaceState({ ...history.state, findSide: ui.searchZone.value }, "");
+}
+ui.searchZone.addEventListener("change", changeSearchZone);
+ui.searchZoneToggle.addEventListener("click", () => {
+  ui.searchZone.value = ui.searchZone.value === "N" ? "S" : "N";
+  changeSearchZone();
 });
 ui.search.addEventListener("keydown", event => {
   if (event.isComposing || event.key !== "ArrowDown") return;

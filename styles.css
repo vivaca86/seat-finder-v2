@@ -395,10 +395,16 @@ body[data-mode="find"] .guide-nav h2 { grid-column: 1 / -1; }
 .floor-toggle .app-icon { width: 17px; height: 17px; }
 .floor-toggle .chevron { width: 12px; height: 12px; }
 .floor-toggle[aria-expanded="true"] .chevron { transform: rotate(180deg); }
-#search-zone {
-  width: 50px; height: 46px; padding-inline-start: 8px;
+.search-zone-control {
+  width: 50px; height: 46px;
   border: 1px solid #d7dff0; border-radius: 8px; background: #f1f4ff; color: #2847a8;
   font-size: 16px; font-weight: 650; cursor: pointer;
+}
+#search-zone { padding-inline-start: 8px; }
+#search-zone-toggle { display: none; padding: 0; touch-action: manipulation; }
+@media (max-width: 760px), (hover: none) and (pointer: coarse) {
+  #search-zone { display: none; }
+  #search-zone-toggle { display: block; }
 }
 .floor-list {
   grid-column: 1 / -1; list-style: none; display: grid; grid-template-columns: repeat(4,minmax(0,1fr));
@@ -416,12 +422,18 @@ body[data-mode="register"] .search-wrap { display: none; }
 .search-field input::placeholder { color: #596783; }
 .search-field input:focus-visible { outline: 0; }
 .search-field .icon-button { flex: none; width: 44px; height: 44px; color: #536381; }
+#clear-search .app-icon { display: block; width: 20px; height: 20px; stroke-width: 2; }
+#clear-search:focus-visible { outline-offset: -3px; }
+@media (min-width: 761px) {
+  .search-field:has(#clear-search:not([hidden])) input { padding-inline: 0; }
+}
 .search-field kbd { padding: 1px 6px; border: 1px solid #d6ddea; border-radius: 4px; background: #fff; color: #63718a; font: 12px system-ui,sans-serif; }
 .search-field:has(#clear-search:not([hidden])) kbd { display: none; }
 @container (max-width: 300px) {
   body[data-mode="find"] .floor-toggle > .app-icon:first-child { display: none; }
   .guide-nav .toolbar-search { gap: 5px; }
-  #search-zone { width: 46px; padding-inline-start: 6px; }
+  .search-zone-control { width: 46px; }
+  #search-zone { padding-inline-start: 6px; }
   .search-field { padding-inline: 1px; }
 }
 @container (max-width: 264px) {

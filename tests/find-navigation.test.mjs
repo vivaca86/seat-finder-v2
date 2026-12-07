@@ -7,6 +7,12 @@ const source = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 const navigation = source.slice(source.indexOf("function findAddressUrl("), source.indexOf("function requestedFloor("));
 const searchCodes = source.slice(source.indexOf("function codeText("), source.indexOf("function checkedCode("));
 
+class ZoneToggle extends EventTarget {
+  attributes = new Map();
+  setAttribute(name, value) { this.attributes.set(name, value); }
+  getAttribute(name) { return this.attributes.get(name); }
+}
+
 function browser(url, navigationType = "navigate") {
   const location = { href: url };
   const state = { mode: "find", floor: "6", seats: [], selectedId: null, query: "" };
@@ -14,7 +20,8 @@ function browser(url, navigationType = "navigate") {
     pushState(data, _, to) { this.state = data; location.href = String(to); this.entries.push(location.href); },
     replaceState(data, _, to) { this.state = data; if (to !== undefined) location.href = String(to); }
   };
-  const ui = { search: Object.assign(new EventTarget(), { value: "" }), searchZone: Object.assign(new EventTarget(), { value: "N" }), searchMessage: {} };
+  const ui = { search: Object.assign(new EventTarget(), { value: "" }), searchZone: Object.assign(new EventTarget(), { value: "N" }),
+    searchZoneToggle: new ZoneToggle(), searchMessage: {} };
   const window = Object.assign(new EventTarget(), { location, performance: { getEntriesByType: () => [{ type: navigationType }] } });
   const timers = [];
   const context = {
@@ -294,6 +301,43 @@ test("a pending number search cannot select a seat from the previous side once t
   assert.equal(b.ui.search.value, "007");
 });
 
+test("one mobile button click changes the numeric seat, preserves the input and exposes the current side", () => {
+  const b = interactiveSearch(["8N007", "8S007"], { side: "N" });
+  const button = b.ui.searchZoneToggle;
+  b.type("007");
+  assert.equal(b.state.selectedId, "8N007");
+  const visits = [];
+  for (const [next, opposite] of [["S", "N"], ["N", "S"]]) {
+    button.dispatchEvent(new Event("click"));
+    assert.equal(b.ui.searchZone.value, next);
+    assert.equal(button.textContent, next);
+    assert.equal(button.getAttribute("aria-label"), `검색 구역 ${next}, ${opposite}로 전환`);
+    assert.equal(b.state.selectedId, `8${next}007`);
+    assert.equal(b.ui.search.value, "007");
+    assert.equal(b.history.state.findSide, next);
+    visits.push({ href: b.location.href, state: b.history.state });
+  }
+  b.location.href = visits[0].href;
+  b.history.state = visits[0].state;
+  b.restoreFindAddress({ type: "popstate" });
+  assert.equal(b.ui.searchZone.value, "S");
+  assert.equal(button.textContent, "S");
+  assert.equal(button.getAttribute("aria-label"), "검색 구역 S, N로 전환");
+});
+
+test("toggling the mobile side does not redirect a side or floor already specified by the user", () => {
+  for (const [input, code] of [["n-007", "8N007"], ["9n-007", "9N007"]]) {
+    const b = interactiveSearch(["8N007", "8S007", "9N007", "9S007"], { side: "N" });
+    b.type(input);
+    assert.equal(b.state.selectedId, code);
+    b.ui.searchZoneToggle.dispatchEvent(new Event("click"));
+    assert.equal(b.ui.searchZone.value, "S");
+    assert.equal(b.ui.searchZoneToggle.textContent, "S");
+    assert.equal(b.state.selectedId, code);
+    assert.equal(b.ui.search.value, input);
+  }
+});
+
 test("a late snapshot never selects the previous number when the visible input has changed", () => {
   const b = interactiveSearch(["8S007", "8S008"], { ready: false });
   b.type("007");
@@ -316,6 +360,8 @@ test("an explicit side preference survives a same-tab reload while a fresh share
   reload.history.state = { ...b.history.state };
   reload.restoreInitialFindAddress();
   assert.equal(reload.ui.searchZone.value, "S");
+  assert.equal(reload.ui.searchZoneToggle.textContent, "S");
+  assert.equal(reload.ui.searchZoneToggle.getAttribute("aria-label"), b.ui.searchZoneToggle.getAttribute("aria-label"));
   assert.equal(reload.currentSeatSearch(), "");
   assert.equal(reload.state.selectedId, null);
   const fresh = browser(b.location.href);
@@ -324,5 +370,6 @@ test("an explicit side preference survives a same-tab reload while a fresh share
   fresh.seatSync.status = "ready";
   fresh.finishFindAddress();
   assert.equal(fresh.ui.searchZone.value, "N");
+  assert.equal(fresh.ui.searchZoneToggle.textContent, "N");
   assert.equal(fresh.state.selectedId, "shared");
 });
