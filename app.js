@@ -531,7 +531,9 @@ function buildFloorOptions() {
     const button = element("button", "floor-option", `${number}층`);
     button.type = "button";
     button.dataset.floor = number;
-    button.addEventListener("click", () => chooseFloor(number));
+    button.addEventListener("click", event => chooseFloor(number, {
+      keepSearch: document.activeElement === ui.search && isMobileFloorPress(event)
+    }));
     item.append(button);
     return item;
   });
@@ -554,29 +556,37 @@ function setActiveFloor(number, { remember = true } = {}) {
   return true;
 }
 
-function chooseFloor(number, { restoring = false } = {}) {
+function chooseFloor(number, { restoring = false, keepSearch = false } = {}) {
   if (!floors.has(number) || ui.floorToggle.disabled || ui.floorPicker.hidden) return;
   setFloorMenu(false);
+  if (keepSearch && number === state.floor) return;
   if (!setActiveFloor(number, { remember: false }) && state.layoutEdit) resetLayoutEditor();
   state.selectedId = null;
   state.query = "";
   pendingSeatSearch = null;
   pendingFindAddress = null;
   sheetExpanded = false;
-  ui.search.value = "";
+  const query = keepSearch && /^(?:[NS])?\d+$/.test(codeKey(ui.search.value)) ? currentSeatSearch() : "";
+  if (!query) ui.search.value = "";
   ui.search.removeAttribute("aria-invalid");
   showMessage(ui.searchMessage, "");
   showMessage(ui.registerMessage, "");
   showMessage(ui.spotMessage, "");
-  renderFind();
   renderRegister();
   renderRegistered();
-  renderPins();
   mapView.fit();
+  if (query) {
+    waitForSeatSearch(query, "floor");
+    if (pendingSeatSearch) rememberFindAddress();
+    showSeatSearch(query, "floor", { showWholeFloor: false, focusMap: false });
+    return;
+  }
+  renderFind();
+  renderPins();
   if (!restoring) {
     if (state.mode === "find") rememberFindAddress();
     else rememberReloadFloor();
-    ui.floorToggle.focus({ preventScroll: true });
+    if (!keepSearch) ui.floorToggle.focus({ preventScroll: true });
   }
 }
 
@@ -1201,6 +1211,10 @@ ui.editorMore.addEventListener("keydown", event => {
   ui.editorMore.open = false;
   ui.editorMore.querySelector("summary").focus({ preventScroll: true });
 });
+function isMobileFloorPress(event) {
+  return event.pointerType === "touch" || mobileLayoutScreen.matches;
+}
+keepInputFocusOnPress(ui.floorPicker, ui.search, isMobileFloorPress);
 ui.floorToggle.addEventListener("click", () => setFloorMenu(ui.floorList.hidden));
 ui.floorPicker.addEventListener("keydown", event => {
   if (event.key === "Escape" && !ui.floorList.hidden) {
@@ -1220,6 +1234,17 @@ ui.floorPicker.addEventListener("keydown", event => {
 });
 ui.floorPicker.addEventListener("focusout", event => {
   if (!ui.floorPicker.contains(event.relatedTarget)) setFloorMenu(false);
+});
+ui.search.addEventListener("blur", event => {
+  if (!ui.floorList.hidden && !ui.floorPicker.contains(event.relatedTarget)) setFloorMenu(false);
+});
+ui.search.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || ui.floorList.hidden || event.isComposing) return;
+  setFloorMenu(false);
+  event.preventDefault();
+});
+ui.search.addEventListener("input", () => {
+  if (!ui.floorList.hidden) setFloorMenu(false);
 });
 document.addEventListener("pointerdown", event => {
   if (!ui.floorList.hidden && !ui.floorPicker.contains(event.target)) setFloorMenu(false);
@@ -1301,10 +1326,10 @@ function changeSearchZone() {
   history.replaceState({ ...history.state, findSide: ui.searchZone.value }, "");
 }
 ui.searchZone.addEventListener("change", changeSearchZone);
-function keepInputFocusOnPress(button, input) {
+function keepInputFocusOnPress(button, input, applies = () => true) {
   // Let click activate the button without dismissing the keyboard during the press.
   const keepFocus = event => {
-    if (event.button === 0 && document.activeElement === input) event.preventDefault();
+    if (event.button === 0 && document.activeElement === input && applies(event)) event.preventDefault();
   };
   button.addEventListener("pointerdown", keepFocus);
   button.addEventListener("mousedown", keepFocus);

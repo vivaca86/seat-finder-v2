@@ -385,6 +385,112 @@ test("a zone press keeps the active number field, including when results arrive 
   }
 });
 
+function floorSearch(codes, settings) {
+  const b = interactiveSearch(codes, settings);
+  const { ui, document } = b;
+  b.mobileLayoutScreen = { matches: false };
+  const button = () => Object.assign(new ZoneToggle(), { dataset: {}, append(child) { this.child = child; },
+    focus() { document.activeElement = this; } });
+  b.element = button;
+  b.codeOrder = new Intl.Collator("ko", { numeric: true });
+  b.renderFloorPicker = () => {};
+  ui.floorPicker = Object.assign(new EventTarget(), { contains: el => el === ui.floorToggle });
+  ui.floorList = { hidden: true, replaceChildren(...items) { this.options = items.map(item => item.child); },
+    querySelectorAll() { return this.options; } };
+  ui.floorToggle = button();
+  ui.mapPanel = {};
+  ui.registerMessage = {};
+  runInNewContext(source.slice(source.indexOf("function setFloorMenu("), source.indexOf("function renderFloorPicker(")) +
+    source.slice(source.indexOf("function buildFloorOptions("), source.indexOf("function setActiveFloor(")) +
+    source.slice(source.indexOf("function chooseFloor("), source.indexOf("function renderFind(")) +
+    source.slice(source.indexOf("function isMobileFloorPress("), source.indexOf("function waitForSeatSearch(")), b);
+  b.buildFloorOptions();
+  b.dispatchPress = (type, pointerType = "touch") => {
+    const event = Object.assign(new Event(type, { cancelable: true }), { pointerType, button: 0 });
+    ui.floorPicker.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  b.pick = (floor, pointerType = "touch") => ui.floorList.options.find(option => option.dataset.floor === floor)
+    .dispatchEvent(Object.assign(new Event("click"), { pointerType }));
+  return b;
+}
+
+test("a touch floor change keeps the number, caret and keypad while resolving the new seat or waiting for its floor", () => {
+  for (const ready of [true, false]) {
+    const b = floorSearch(["8S007", "9S007", "9S0070"], { ready });
+    const { ui, document } = b;
+    document.activeElement = ui.search;
+    ui.search.inputMode = "numeric";
+    b.type("007");
+    ui.search.selectionStart = ui.search.selectionEnd = 1;
+    assert.equal(b.dispatchPress("pointerdown"), true);
+    ui.floorToggle.dispatchEvent(new Event("click"));
+    assert.equal(ui.floorList.hidden, false);
+    b.pick("9");
+    assert.equal(ui.floorList.hidden, true);
+    assert.equal(b.state.floor, "9");
+    if (!ready) {
+      assert.equal(b.pendingSeatSearch.query, "9S007");
+      assert.equal(new URL(b.location.href).searchParams.has("seat"), false);
+      b.arrive();
+    }
+    assert.equal(b.state.selectedId, "9S007");
+    assert.equal(new URL(b.location.href).searchParams.get("seat"), "9S007");
+    assert.deepEqual([document.activeElement, ui.search.value, ui.search.selectionStart, ui.search.inputMode],
+      [ui.search, "007", 1, "numeric"]);
+  }
+});
+
+test("floor selection clears conflicting full codes, respects focus-free browsing and does not intercept desktop mouse presses", () => {
+  const b = floorSearch(["8N7", "9N7"]);
+  const { ui, document } = b;
+  document.activeElement = ui.search;
+  b.type("8N7");
+  assert.equal(b.dispatchPress("pointerdown", "mouse"), false);
+  b.pick("8");
+  assert.equal(ui.search.value, "8N7");
+  b.pick("9");
+  assert.deepEqual([b.state.floor, ui.search.value, b.state.selectedId, document.activeElement], ["9", "", null, ui.search]);
+  b.type("7");
+  document.activeElement = ui.floorToggle;
+  assert.equal(b.dispatchPress("pointerdown"), false);
+  b.pick("8");
+  assert.deepEqual([b.state.floor, ui.search.value, document.activeElement], ["8", "", ui.floorToggle]);
+});
+
+test("floor picker handles touch-only compatibility clicks and keyboard focus, Escape and outside dismissal", () => {
+  const b = floorSearch(["8S7", "9S7"]);
+  const { ui, document } = b;
+  const key = (el, key) => el.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key }));
+  const open = () => ui.floorToggle.dispatchEvent(new Event("click"));
+  document.activeElement = ui.search;
+  b.type("7");
+  b.mobileLayoutScreen.matches = true;
+  assert.equal(b.dispatchPress("mousedown", ""), true);
+  open();
+  assert.equal(key(ui.search, "Escape"), false);
+  assert.equal(ui.floorList.hidden, true);
+  assert.equal(document.activeElement, ui.search);
+  open();
+  document.dispatchEvent(new Event("pointerdown"));
+  assert.equal(ui.floorList.hidden, true);
+  open();
+  b.pick("9", "");
+  assert.equal(b.state.selectedId, "9S7");
+  assert.equal(document.activeElement, ui.search);
+
+  b.mobileLayoutScreen.matches = false;
+  open();
+  ui.search.dispatchEvent(Object.assign(new Event("blur"), { relatedTarget: ui.floorToggle }));
+  ui.floorToggle.focus();
+  assert.equal(ui.floorList.hidden, false);
+  assert.equal(key(ui.floorPicker, "ArrowDown"), false);
+  assert.equal(document.activeElement, ui.floorList.options[0]);
+  assert.equal(key(ui.floorPicker, "Escape"), false);
+  assert.equal(ui.floorList.hidden, true);
+  assert.equal(document.activeElement, ui.floorToggle);
+});
+
 test("switching zone mid-number keeps the typed prefix even if only one longer number matches", () => {
   const b = interactiveSearch(["8N11", "8S110"], { side: "N" });
   b.document.activeElement = b.ui.search;
