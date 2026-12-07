@@ -431,6 +431,7 @@ body[data-mode="register"] .search-wrap { display: none; }
 @media (max-width: 760px), (hover: none) and (pointer: coarse) {
   .search-field:has(#clear-search[hidden]) #search-keyboard { display: grid; }
   .search-field kbd { display: none; }
+  body[data-mode="find"].has-inspected-seat .sheet-heading { display: none; }
 }
 #clear-search .app-icon { display: block; width: 20px; height: 20px; stroke-width: 2; }
 #clear-search:focus-visible { outline-offset: -3px; }
@@ -625,9 +626,6 @@ body[data-mode="register"] .guide-nav .search-wrap { display: none; }
   .seat-identity { margin: 0 0 8px; }
   #app-seat-title { font-size: 39px; }
   .seat-location { font-size: 12px; margin-top: 4px; }
-  #app-overview { width: min(38%, 120px); }
-
-
   .nearby-section, .secondary-panel { margin-top: 17px; padding-top: 13px; }
   .map-action, .layout-toolbar select, .layout-properties input, .form-actions .button { min-height: 44px; }
   .map-footer { padding-top: 9px; }
@@ -639,20 +637,9 @@ body[data-mode="register"] .guide-nav .search-wrap { display: none; }
   .app-sheet { max-height: 52%; }
   #app-seat-title { font-size: 25px; }
   .seat-identity { margin: 3px 0 6px; }
-  #app-overview { width: min(32%, 86px); }
   .sheet-grip { height: 13px; }
   .map-tools .icon-button { width: 36px; height: 36px; }
   .map-tools { right: 8px; bottom: 11px; }
-}
-
-@media (min-width: 540px) and (max-width: 760px) and (max-height: 440px) {
-  body[data-mode="find"].has-inspected-seat .sheet-scroll {
-    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 18px; align-items: start;
-  }
-  .has-inspected-seat .sheet-scroll > * { grid-column: 1 / -1; }
-  .has-inspected-seat .sheet-scroll > .guide-nav { grid-area: 1 / 1; }
-  .has-inspected-seat .sheet-scroll > .sheet-heading { grid-area: 1 / 2; }
-  body[data-mode="find"].has-inspected-seat .sheet-heading { margin: 0; padding: 0; border: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
