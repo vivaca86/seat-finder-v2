@@ -213,7 +213,7 @@ class Control extends EventTarget {
   close() { this.open = false; this.dispatchEvent(new Event("close")); }
 }
 
-function uiFixture({ fetch, href, selectedId = "chosen", storage = new Map() } = {}) {
+function uiFixture({ fetch, href, selectedId = "chosen", storage = new Map(), seatActivity } = {}) {
   const nodes = new Map();
   const get = id => {
     if (!nodes.has(id)) nodes.set(id, new Control());
@@ -244,7 +244,7 @@ function uiFixture({ fetch, href, selectedId = "chosen", storage = new Map() } =
     window: win, history: { replaceState: (_, __, url) => { win.location.href = url.href; } },
     fetch, crypto: webcrypto, navigator: { onLine: true }, setTimeout, clearTimeout, AbortController, DOMParser: Parser,
     floors: new Map(["6", "8"].map(floor => [floor, { zones: [floor + "N", floor + "S"] }])), setActiveFloor: floor => { state.floor = floor; },
-    URL, URLSearchParams, state, store, ui: { mode: get("switch-mode"), canvas: get("floor-map"), editorMore: get("editor-more") },
+    URL, URLSearchParams, state, store, seatActivity, ui: { mode: get("switch-mode"), canvas: get("floor-map"), editorMore: get("editor-more") },
     Option: class {}, renderRegister() {}, renderPins() {}, showMessage() {},
     allSeatSpots: () => [{ id: "p", x: 1, y: 2 }], claimedSpotId: seat => seat.spotId,
     sameSeatCoordinates: (a, b) => a.x === b.x && a.y === b.y, mapView: { focus() {} },
@@ -254,6 +254,33 @@ function uiFixture({ fetch, href, selectedId = "chosen", storage = new Map() } =
   });
   return { api, get, win, state, opened, attempts, visits };
 }
+
+test("activity reports manual edit entry and actual grant denials even after closing, without recording passwords or connection errors", async () => {
+  const entries = [];
+  let closures = 0;
+  const f = uiFixture({ seatActivity: { record: (...args) => entries.push(args), close: () => closures++ } });
+  f.api.request(); // Automatic upgrade-resume.
+  f.get("editor-close").dispatchEvent(new Event("click"));
+  f.api.request({ fromButton: true });
+  f.api.request({ fromButton: true });
+  f.get("editor-password").value = "a fixture password";
+  const denied = f.api.submit();
+  f.get("editor-close").dispatchEvent(new Event("click"));
+  f.attempts[0].reject(Object.assign(new Error("denied"), { code: "permission-denied", grantDenied: true }));
+  await denied;
+  f.api.request({ fromButton: true });
+  f.get("editor-password").value = "another fixture password";
+  const offline = f.api.submit();
+  f.attempts[1].reject(Object.assign(new Error("provider disallowed this client"), { code: "permission-denied" }));
+  await offline;
+  const success = f.api.submit();
+  f.attempts[2].resolve(true);
+  await success;
+  assert.equal(f.state.mode, "register");
+  f.win.dispatchEvent(new Event("pagehide"));
+  assert.equal(closures, 1);
+  assert.deepEqual(entries, [["edit_open"], ["auth_failure"], ["edit_open"]]); // The successful grant is recorded by the store.
+});
 
 test("a reload or ordinary editor login never selects a deferred task; an explicit check resumes the latest number or list", async () => {
   for (const latest of ["number", "list"]) {

@@ -9,7 +9,7 @@
   <link rel="icon" href="assets/seat-map.svg">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css?v=install-reminder-1">
+  <link rel="stylesheet" href="styles.css?v=activity-log-1">
   <script defer src="home-install.js?v=install-reminder-1"></script>
   <script defer src="workstations.js?v=seat-map-save-1"></script>
   <script defer src="desk-placement.js?v=seat-edit-flow-1"></script>
@@ -22,13 +22,14 @@
   <script defer src="map-view.js?v=seat-map-2"></script>
   <script defer src="desk-groups.js?v=seat-edit-flow-1"></script>
   <script defer src="layout-editor.js?v=seat-edit-flow-1"></script>
-  <script defer src="seat-sync.js?v=seat-focus-1"></script>
+  <script defer src="seat-sync.js?v=activity-log-1"></script>
+  <script defer src="activity-log.js?v=activity-log-1"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
   <script defer src="batch-entry.js?v=seat-focus-1"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
   <script defer src="seat-number-draft.js?v=seat-map-save-1"></script>
-  <script defer src="seat-inspector.js?v=install-reminder-1"></script>
-  <script defer src="app.js?v=seat-search-2"></script>
+  <script defer src="seat-inspector.js?v=activity-log-1"></script>
+  <script defer src="app.js?v=activity-log-1"></script>
 </head>
 <body data-mode="find">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -272,6 +273,7 @@
                 <button type="button" class="button button-outline map-action" id="start-spot-removal">좌석 점 삭제</button>
               </div>
               <button type="button" class="button button-outline map-action" id="sync-open" aria-haspopup="dialog" hidden>백업·복구</button>
+              <button type="button" class="button button-outline map-action" id="activity-open" aria-haspopup="dialog" aria-controls="activity-dialog">활동 로그</button>
               <details class="editor-other-objects">
                 <summary>기타 도면 요소</summary>
                 <select id="layout-kind" aria-label="추가할 기타 도면 요소"></select>
@@ -321,6 +323,21 @@
     </section>
     <p class="app-notice" id="storage-message" role="alert" hidden></p>
   </main>
+  <dialog class="sync-dialog" id="activity-dialog" aria-labelledby="activity-title">
+    <div class="sync-heading">
+      <div>
+        <h2 id="activity-title">활동 로그</h2>
+        <p class="activity-timezone">한국 시간 · 최신순</p>
+      </div>
+      <button type="button" class="icon-button" id="activity-close" aria-label="활동 로그 닫기" autofocus><span class="icon icon-close" aria-hidden="true"></span></button>
+    </div>
+    <p class="field-message" id="activity-status" role="status"></p>
+    <ol id="activity-list" aria-label="활동 기록"></ol>
+    <div class="activity-actions">
+      <button type="button" class="button button-outline" id="activity-refresh">새로고침</button>
+      <button type="button" class="button button-outline" id="activity-more" hidden>이전 기록</button>
+    </div>
+  </dialog>
   <dialog class="sync-dialog" id="home-install-help" aria-labelledby="home-install-title">
     <div class="sync-heading"><h2 id="home-install-title">홈 화면에 추가</h2></div>
     <ol id="home-install-steps"></ol>

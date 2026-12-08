@@ -1,10 +1,10 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-app.js";
 import {
-  inMemoryPersistence, initializeAuth, signInAnonymously, signOut
+  indexedDBLocalPersistence, inMemoryPersistence, initializeAuth, signInAnonymously, signOut
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-auth.js";
 import {
   collection, deleteDoc, doc, getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction,
-  serverTimestamp, setDoc, startAfter
+  serverTimestamp, setDoc, startAfter, writeBatch
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { planFloorRestore, planFloorUndo } from "./floor-history.js?v=shared-undo-1";
@@ -127,11 +127,15 @@ export async function enableEditor(token, entryProtocol) {
     await setDoc(attempt.grant, { key, issuedAt: serverTimestamp() });
     if (editorAttempt !== attempt) return false;
     attempt.verified = true;
+    void recordVerifiedEntry().catch(() => {});
     return true;
   } catch (error) {
     // The attempt started with either a brand-new or a confirmed cleared UID.
     attempt.denied = Boolean(attempt.grant) && error.code === "permission-denied";
     if (editorAttempt === attempt) disableEditor();
+    if (attempt.denied) {
+      throw Object.assign(new Error("Editor credential rejected", { cause: error }), { code: error.code, grantDenied: true });
+    }
     throw error;
   }
 }
@@ -140,6 +144,83 @@ export function watchFloorUndo(notify) {
   return onSnapshot(floorUndo, snapshot => {
     notify(new Map(snapshot.docs.map(entry => [entry.id, entry.data().revision])));
   }, () => notify(new Map()));
+}
+
+const activity = collection(database, "sites", "seat-finder", "activity");
+const activityId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const activitySeat = /^[2-9][NS][0-9]{1,46}$/;
+const activityPageSize = 30;
+let activityAuth;
+let activitySignIn;
+
+async function recordVerifiedEntry() {
+  // Queue on this editor's connection before a quick exit can enqueue grant revocation.
+  const batch = writeBatch(database);
+  batch.set(doc(activity, crypto.randomUUID()), {
+    kind: "auth_success", at: Date.now(), receivedAt: serverTimestamp()
+  });
+  await batch.commit();
+}
+
+async function activityUser() {
+  if (!activityAuth) {
+    const reporter = initializeApp(firebaseConfig, "seat-finder-v2-reporter");
+    activityAuth = initializeAuth(reporter, { persistence: [indexedDBLocalPersistence, inMemoryPersistence] });
+  }
+  await activityAuth.authStateReady();
+  if (activityAuth.currentUser) return activityAuth.currentUser;
+  activitySignIn ??= signInAnonymously(activityAuth).finally(() => { activitySignIn = null; });
+  return (await activitySignIn).user;
+}
+
+export async function writeActivityEvents(events) {
+  if (!events.length) return;
+  if (events.length > 20) throw new Error("Too many activity events");
+  const base = `projects/${firebaseConfig.projectId}/databases/(default)/documents`;
+  const writes = events.map(({ id, kind, seat, at }) => {
+    const search = kind === "search" || kind === "search_miss";
+    if (!activityId.test(id) || !Number.isSafeInteger(at) ||
+        (search ? !activitySeat.test(seat) : !["edit_open", "auth_failure"].includes(kind) || seat !== undefined)) {
+      throw new Error("Invalid activity event");
+    }
+    const fields = { kind: { stringValue: kind }, at: { integerValue: String(at) } };
+    if (search) fields.seat = { stringValue: seat };
+    return {
+      update: { name: `${base}/sites/seat-finder/activity/${id}`, fields },
+      currentDocument: { exists: false },
+      updateTransforms: [{ fieldPath: "receivedAt", setToServerValue: "REQUEST_TIME" }]
+    };
+  });
+  const user = await activityUser();
+  const headers = { Authorization: `Bearer ${await user.getIdToken()}`, "Content-Type": "application/json" };
+  async function commit(batch) {
+    const response = await fetch(`https://firestore.googleapis.com/v1/${base}:commit`, {
+      method: "POST", headers, body: JSON.stringify({ writes: batch }), keepalive: true
+    });
+    if (response.ok) return;
+    // A lost acknowledgement may mix earlier UUIDs with new ones. Recover without updating or reading any log.
+    if (response.status !== 409 || (await response.json()).error?.status !== "ALREADY_EXISTS") {
+      throw new Error("Activity delivery unavailable");
+    }
+    if (batch.length > 1) {
+      const middle = Math.ceil(batch.length / 2);
+      await Promise.all([commit(batch.slice(0, middle)), commit(batch.slice(middle))]);
+    }
+  }
+  await commit(writes);
+}
+
+export async function listActivityPage(cursor = null) {
+  if (!editorAttempt?.verified) throw new Error("Editor access required");
+  const constraints = [orderBy("at", "desc")];
+  if (cursor) constraints.push(startAfter(cursor));
+  const page = await getDocsFromServer(query(activity, ...constraints, limit(activityPageSize + 1)));
+  const visible = page.docs.slice(0, activityPageSize);
+  const entries = visible.map(snapshot => {
+    const { kind, at, seat } = snapshot.data();
+    return seat === undefined ? { kind, at } : { kind, at, seat };
+  });
+  return { entries, cursor: page.size > activityPageSize ? visible.at(-1) : null };
 }
 
 const historyPageSize = 5;

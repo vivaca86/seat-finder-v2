@@ -44,6 +44,23 @@ service cloud.firestore {
       allow delete: if owns(uid);
     }
 
+    match /sites/seat-finder/activity/{eventId} {
+      function validActivity() {
+        let entry = request.resource.data;
+        return entry.keys().hasAll(['kind', 'at', 'receivedAt'])
+          && eventId.matches('^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$')
+          && entry.receivedAt == request.time
+          && entry.at is int && entry.at >= request.time.toMillis() - 604800000
+          && entry.at <= request.time.toMillis() + 300000
+          && ((entry.kind in ['search', 'search_miss'] && 'seat' in entry && entry.keys().hasOnly(['kind', 'seat', 'at', 'receivedAt'])
+              && entry.seat is string && entry.seat.matches('^[2-9][NS][0-9]{1,46}$'))
+            || (entry.keys().hasOnly(['kind', 'at', 'receivedAt'])
+              && (entry.kind in ['edit_open', 'auth_failure'] || (entry.kind == 'auth_success' && canEditSite()))));
+      }
+      allow create: if request.auth != null && validActivity();
+      allow list: if canEditSite() && request.query.limit is int && request.query.limit > 0 && request.query.limit <= 51;
+    }
+
     match /sites/seat-finder/floors/{floor} {
       allow read: if true;
       allow create: if validFloor(floor) && canEditSite() && request.resource.data.revision == 1;

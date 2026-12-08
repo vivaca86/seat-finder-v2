@@ -316,6 +316,7 @@ async function submitEditorPassword(event) {
     const verified = await seatSync.store.enableEditor(`password:${password}`, "fresh-entry");
     if (verified && pendingSeatEdit === entry) completeEditorEntry(entry);
   } catch (error) {
+    if (error.grantDenied === true) globalThis.seatActivity?.record("auth_failure");
     if (pendingSeatEdit === entry && editorUI.dialog.open) {
       const denied = error.code === "permission-denied";
       if (denied) {
@@ -351,6 +352,7 @@ function receiveSeatSync({ status, records }) {
 function setSeatEditor(canEdit) {
   seatSync.canEdit = canEdit;
   if (!canEdit) {
+    globalThis.seatActivity?.close();
     seatSync.store?.disableEditor();
     if (syncUI.dialog.open) syncUI.dialog.close();
     if (!state.busy && state.mode === "register") changeMode("find");
@@ -531,7 +533,7 @@ function bindEditorAccess() {
   });
 }
 
-const seatStoreUrl = "./cloud-store.js?v=seat-map-save-1";
+const seatStoreUrl = "./cloud-store.js?v=activity-log-1";
 let seatStoreLoadFailed = false, seatStoreConnecting = false;
 let floorSubscription = null, seatRetryTimer = null, seatRetryDelay = 1000;
 

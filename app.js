@@ -340,6 +340,39 @@ function findAddressUrl(floor, seat = "") {
   return url;
 }
 
+let searchActivityTimer;
+let lastSearchActivity = null;
+
+function recordSeatSearch(kind, code, preview = false) {
+  if (!globalThis.seatActivity) return;
+  clearTimeout(searchActivityTimer);
+  const previous = lastSearchActivity;
+  if (!kind || !/^[2-9][NS]\d{1,46}$/.test(code)) {
+    lastSearchActivity = null;
+    return;
+  }
+  if (previous?.kind === kind && previous.code === code) {
+    // A settled preview followed by Enter is one search. A later explicit retry is another.
+    if (preview) return;
+    if (previous.preview) {
+      previous.preview = false;
+      return;
+    }
+  }
+  lastSearchActivity = null;
+  const record = () => {
+    lastSearchActivity = { kind, code, preview };
+    globalThis.seatActivity.record(kind, code);
+  };
+  if (preview) {
+    searchActivityTimer = setTimeout(() => {
+      if (state.mode === "find" && state.query === code && currentSeatSearch() === code) record();
+    }, 750);
+  } else {
+    record();
+  }
+}
+
 function findFloorFromUrl(url) {
   return url.searchParams.get("floor") ?? seatPrefix.exec(codeKey(url.searchParams.get("seat") ?? ""))?.[1] ?? initialFloor;
 }
@@ -368,6 +401,7 @@ function chooseFindSeat(seat, options) {
 }
 
 function selectSearchResult(seat, { showWholeFloor = true, focusMap = true, fillInput = true } = {}) {
+  recordSeatSearch("search", codeKey(seat.code));
   const scroll = inspector.sheet.querySelector(".sheet-scroll");
   const list = ui.result.querySelector(".seat-list");
   if (list && state.query) {
@@ -599,6 +633,7 @@ function chooseFloor(number, { restoring = false, keepSearch = false } = {}) {
     showSeatSearch(query, "floor", { showWholeFloor: false, focusMap: false });
     return;
   }
+  recordSeatSearch(null);
   renderFind();
   renderPins();
   if (!restoring) {
@@ -870,6 +905,7 @@ function renderPins() {
 function changeMode(mode, selectedSeat = null) {
   const registering = mode === "register";
   if (state.busy || state.mode === mode || (registering && !seatSync.canEdit)) return;
+  recordSeatSearch(null);
   const previousSeat = registering ? selectedSeat : inspectorSelection().seat;
   pendingSeatSearch = null;
   sheetExpanded = false;
@@ -1241,7 +1277,7 @@ ui.saveSpot.addEventListener("click", async () => {
 
 ui.mode.addEventListener("click", () => {
   if (state.mode === "register") changeMode("find");
-  else requestEditorEntry();
+  else requestEditorEntry({ fromButton: true });
 });
 ui.editorMore.addEventListener("keydown", event => {
   if (event.key !== "Escape" || !ui.editorMore.open) return;
@@ -1295,6 +1331,10 @@ function waitForSeatSearch(query, action = "input") {
 function showSeatSearch(query, action = "input", { showWholeFloor = true, focusMap = true } = {}) {
   const matches = requestedFloor(query) ? [] : findMatches(query);
   const exact = matches.length && codeKey(matches[0].code) === query ? matches[0] : null;
+  if (!exact || action === "input") {
+    const kind = exact ? "search" : seatSync.status === "ready" ? "search_miss" : null;
+    recordSeatSearch(kind, query, action === "input");
+  }
   if (action !== "input") {
     const submitting = action === "submit";
     if (exact) {
@@ -1314,6 +1354,7 @@ function showSeatSearch(query, action = "input", { showWholeFloor = true, focusM
 }
 
 function clearFindSearch() {
+  recordSeatSearch(null);
   pendingSeatSearch = null;
   pendingFindAddress = null;
   sheetExpanded = false;
@@ -1337,6 +1378,7 @@ function updateSearchInput() {
     return;
   }
   if (requestedFloor(query)) {
+    recordSeatSearch(null);
     pendingSeatSearch = null;
     presentQuery(query);
     return;

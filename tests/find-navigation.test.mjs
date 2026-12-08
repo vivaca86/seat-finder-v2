@@ -260,6 +260,54 @@ function interactiveSearch(codes, { ready = true, side = "S" } = {}) {
   return b;
 }
 
+function monitorSearchActivity(b) {
+  const entries = [], timers = new Map();
+  b.seatActivity = { record: (...args) => entries.push(args) };
+  b.setTimeout = fn => { const id = Symbol(); timers.set(id, fn); return id; };
+  b.clearTimeout = id => timers.delete(id);
+  b.settle = () => { for (const fn of timers.values()) fn(); timers.clear(); };
+  return entries;
+}
+
+test("search activity records the settled seat once, keeping deliberate retries and result selections", () => {
+  const b = interactiveSearch(["8S1", "8S12", "8N12"]);
+  const entries = monitorSearchActivity(b);
+  b.type("1");
+  b.type("12");
+  assert.equal(b.state.selectedId, "8S12");
+  assert.deepEqual(entries, []);
+  b.settle();
+  b.submit();
+  b.arrive();
+  b.settle();
+  assert.deepEqual(entries, [["search", "8S12"]]);
+  b.submit();
+  b.type("８Ｎ１２");
+  b.submit(); // Commits before the preview timer.
+  b.settle();
+  b.type("8S");
+  b.selectSearchResult(b.state.seats.find(seat => seat.code === "8S1"));
+  assert.deepEqual(entries, [["search", "8S12"], ["search", "8S12"], ["search", "8N12"], ["search", "8S1"]]);
+});
+
+test("search misses require a ready roster and a canonical seat number; a history or map visit adds no search", () => {
+  const b = interactiveSearch(["8S10"], { ready: false });
+  const entries = monitorSearchActivity(b);
+  b.type("99");
+  b.submit();
+  b.settle();
+  assert.deepEqual(entries, []);
+  b.arrive();
+  b.arrive();
+  b.type("8S10 arbitrary text");
+  b.submit();
+  b.type("8층");
+  b.type("");
+  b.chooseFindSeat(b.state.seats[0]);
+  b.settle();
+  assert.deepEqual(entries, [["search_miss", "8S99"]]);
+});
+
 test("live numeric input and Enter use only the chosen side; a complete seat number searches its own floor", () => {
   const b = interactiveSearch(["8S6", "8S60", "8N6", "8N60", "9N006"]);
   b.type("6");
