@@ -409,7 +409,8 @@ body[data-mode="find"] .guide-nav h2 { grid-column: 1 / -1; }
 #search-zone-toggle { display: none; padding: 0; touch-action: manipulation; }
 @media (max-width: 760px), (hover: none) and (pointer: coarse) {
   #search-zone { display: none; }
-  #search-zone-toggle { display: block; }
+  #search-zone-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 3px; }
+  #search-zone-toggle::after { content: "⇄"; font-size: .75em; line-height: 1; }
 }
 .floor-list {
   grid-column: 1 / -1; list-style: none; display: grid; grid-template-columns: repeat(4,minmax(0,1fr));
