@@ -631,7 +631,8 @@ function renderLayoutEditor() {
   layoutUI.apply.disabled = state.busy || (deleting ? !selection.length : !layoutPlacementPoint(edit));
 
   layoutUI.move.disabled = state.busy || properties || !selection.length;
-  layoutUI.remove.disabled = state.busy || !selection.length;
+  layoutUI.remove.hidden = !selection.length || Boolean(action || properties);
+  layoutUI.remove.disabled = state.busy || !seatSync.canEdit;
   if (layoutUI.detach) layoutUI.detach.disabled = state.busy;
   for (const key of ["kind", "region", "individual", "group", "ungroup", "edit-size", "clear", "cancel", "rotate-left", "rotate-right",
     "shape", "label", "cancel-size", "turn-left", "turn-right", "flip", "place-flip", "snap-edge", "snap-next"]) {

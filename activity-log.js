@@ -3,7 +3,7 @@
   const seatCode = /^[2-9][NS][0-9]{1,46}$/;
   const outcomes = new Map([
     ["search", "성공"], ["search_miss", "실패"],
-    ["edit_open", "시도"], ["auth_success", "성공"], ["auth_failure", "실패"]
+    ["auth_success", "성공"], ["auth_failure", "실패"]
   ]);
   const pending = [];
   const maxPending = 80;
@@ -46,7 +46,7 @@
     const searching = kind === "search" || kind === "search_miss";
     if (searching) {
       if (typeof seat !== "string" || !seatCode.test(seat)) return;
-    } else if ((kind !== "edit_open" && kind !== "auth_failure") || seat !== undefined) return;
+    } else if (kind !== "auth_failure" || seat !== undefined) return;
     const id = globalThis.crypto?.randomUUID?.();
     if (!id) return;
     const event = { id, kind, at: Date.now() };

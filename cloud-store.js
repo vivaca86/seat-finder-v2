@@ -4,7 +4,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-auth.js";
 import {
   collection, deleteDoc, doc, getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction,
-  serverTimestamp, setDoc, startAfter, writeBatch
+  serverTimestamp, setDoc, startAfter, where, writeBatch
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { planFloorRestore, planFloorUndo } from "./floor-history.js?v=shared-undo-1";
@@ -180,7 +180,7 @@ export async function writeActivityEvents(events) {
   const writes = events.map(({ id, kind, seat, at }) => {
     const search = kind === "search" || kind === "search_miss";
     if (!activityId.test(id) || !Number.isSafeInteger(at) ||
-        (search ? !activitySeat.test(seat) : !["edit_open", "auth_failure"].includes(kind) || seat !== undefined)) {
+        (search ? !activitySeat.test(seat) : kind !== "auth_failure" || seat !== undefined)) {
       throw new Error("Invalid activity event");
     }
     const fields = { kind: { stringValue: kind }, at: { integerValue: String(at) } };
@@ -212,7 +212,10 @@ export async function writeActivityEvents(events) {
 
 export async function listActivityPage(cursor = null) {
   if (!editorAttempt?.verified) throw new Error("Editor access required");
-  const constraints = [orderBy("at", "desc")];
+  const constraints = [
+    where("kind", "in", ["search", "search_miss", "auth_success", "auth_failure"]),
+    orderBy("at", "desc")
+  ];
   if (cursor) constraints.push(startAfter(cursor));
   const page = await getDocsFromServer(query(activity, ...constraints, limit(activityPageSize + 1)));
   const visible = page.docs.slice(0, activityPageSize);

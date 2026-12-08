@@ -255,20 +255,20 @@ function uiFixture({ fetch, href, selectedId = "chosen", storage = new Map(), se
   return { api, get, win, state, opened, attempts, visits };
 }
 
-test("activity reports manual edit entry and actual grant denials even after closing, without recording passwords or connection errors", async () => {
+test("activity reports actual grant denials even after closing, without recording opening the form, passwords or connection errors", async () => {
   const entries = [];
   let closures = 0;
   const f = uiFixture({ seatActivity: { record: (...args) => entries.push(args), close: () => closures++ } });
   f.api.request(); // Automatic upgrade-resume.
   f.get("editor-close").dispatchEvent(new Event("click"));
-  f.api.request({ fromButton: true });
-  f.api.request({ fromButton: true });
+  f.api.request();
+  f.api.request();
   f.get("editor-password").value = "a fixture password";
   const denied = f.api.submit();
   f.get("editor-close").dispatchEvent(new Event("click"));
   f.attempts[0].reject(Object.assign(new Error("denied"), { code: "permission-denied", grantDenied: true }));
   await denied;
-  f.api.request({ fromButton: true });
+  f.api.request();
   f.get("editor-password").value = "another fixture password";
   const offline = f.api.submit();
   f.attempts[1].reject(Object.assign(new Error("provider disallowed this client"), { code: "permission-denied" }));
@@ -279,7 +279,7 @@ test("activity reports manual edit entry and actual grant denials even after clo
   assert.equal(f.state.mode, "register");
   f.win.dispatchEvent(new Event("pagehide"));
   assert.equal(closures, 1);
-  assert.deepEqual(entries, [["edit_open"], ["auth_failure"], ["edit_open"]]); // The successful grant is recorded by the store.
+  assert.deepEqual(entries, [["auth_failure"]]); // The successful grant is recorded by the store.
 });
 
 test("a reload or ordinary editor login never selects a deferred task; an explicit check resumes the latest number or list", async () => {

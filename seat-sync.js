@@ -533,7 +533,7 @@ function bindEditorAccess() {
   });
 }
 
-const seatStoreUrl = "./cloud-store.js?v=activity-log-1";
+const seatStoreUrl = "./cloud-store.js?v=edit-controls-2";
 let seatStoreLoadFailed = false, seatStoreConnecting = false;
 let floorSubscription = null, seatRetryTimer = null, seatRetryDelay = 1000;
 

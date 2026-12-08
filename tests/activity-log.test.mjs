@@ -69,10 +69,10 @@ test("recording stays off the input path and queues only allowed action fields",
   assert.equal(f.timers.size, 1);
   assert.equal(f.writes.length + f.reads.length, 0);
   await f.tick(1000);
-  assert.deepEqual(f.writes[0].map(e => e.kind), ["search", "search_miss", "edit_open", "auth_failure"]);
-  assert.deepEqual(f.writes[0].map(e => e.seat), ["8N12", "7S99", undefined, undefined]);
-  assert.deepEqual(Object.keys(f.writes[0][3]).sort(), ["at", "id", "kind"]);
-  assert.equal(new Set(f.writes[0].map(e => e.id)).size, 4);
+  assert.deepEqual(f.writes[0].map(e => e.kind), ["search", "search_miss", "auth_failure"]);
+  assert.deepEqual(f.writes[0].map(e => e.seat), ["8N12", "7S99", undefined]);
+  assert.deepEqual(Object.keys(f.writes[0][2]).sort(), ["at", "id", "kind"]);
+  assert.equal(new Set(f.writes[0].map(e => e.id)).size, 3);
   assert.equal(f.timers.size, 0);
 });
 
@@ -101,7 +101,7 @@ test("background flush is not duplicated, unavailable logging eventually stops r
   const f = fixture();
   let calls = 0;
   f.store.writeActivityEvents = async () => { calls++; throw Error(); };
-  f.seatActivity.record("edit_open");
+  f.seatActivity.record("auth_failure");
   f.document.hidden = true;
   f.document.dispatchEvent(new Event("visibilitychange"));
   f.window.dispatchEvent(new Event("pagehide"));
@@ -131,7 +131,6 @@ test("editors see Seoul timestamps, search or edit targets, and results on each 
   await settle();
   assert.deepEqual(rows(), [
     date + " - 8N12 - 성공",
-    date + " - 편집 접근 - 시도",
     date + " - 편집 접근 - 성공"
   ]);
   assert.equal(f.ui.more.hidden, false);
@@ -178,7 +177,7 @@ test("a log read permission error clears previously visible records without chan
   const f = fixture();
   f.enter();
   f.state.draft = { code: "8N12" };
-  f.store.listActivityPage = async () => ({ entries: [{ at: Date.now(), kind: "edit_open" }], cursor: "more" });
+  f.store.listActivityPage = async () => ({ entries: [{ at: Date.now(), kind: "auth_success" }], cursor: "more" });
   f.ui.open.click();
   await settle();
   assert.equal(f.ui.list.children.length, 1);

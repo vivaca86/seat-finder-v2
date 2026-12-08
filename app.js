@@ -793,6 +793,7 @@ function renderRegister() {
   ui.mapTitle.hidden = !spotEdit;
   ui.mapTitle.textContent = removing ? "좌석 점 삭제" : "좌석 점 추가";
   ui.spotTools.hidden = !editing || hasActiveEditorTool();
+  ui.startSpotRemoval.hidden = ui.spotTools.hidden;
   ui.spotActions.hidden = !spotEdit;
   ui.saveSpot.disabled = state.busy || !(removing ? removal : spotEdit?.point);
   ui.saveSpot.textContent = removing ? "이 좌석 삭제" : "이 위치에 추가";
@@ -821,7 +822,7 @@ function renderRegister() {
   ui.changeLocation.hidden = !draft.id || Boolean(draft.areaId || draft.needsSelection || draft.requestLocationChange);
   ui.changeLocation.disabled = state.busy;
   ui.showDelete.hidden = Boolean(draft.needsSelection || draft.requestLocationChange) || (!draft.id && !removableSpot(draft));
-  ui.showDelete.textContent = draft.id ? "등록 번호 삭제" : "추가한 좌석 점 삭제";
+  ui.showDelete.textContent = draft.id ? "번호 삭제" : "좌석 점 삭제";
 }
 
 function renderRegistered() {
@@ -879,6 +880,7 @@ function renderPins() {
   const label = removing ? "삭제 위치" : "추가 위치";
   const markerDraft = preview ? { ...preview, removal: removing, label: `${preview.zone} ${label}` } : pointDraft;
   const activeId = editing ? selectedLayoutRegistration(floorSpots)?.id : state.selectedId;
+  const recentId = !searching && !editing && !state.spotEdit && !state.photoEdit && !state.draft ? state.recentSeatId : null;
   mapView.setMarkers(pointSeats, activeId, markerDraft, (id, input) => {
     if (state.photoEdit) {
       const position = visibleSeats.find(seat => seat.id === id);
@@ -899,7 +901,7 @@ function renderPins() {
       const spot = activePoints.find(item => item.id === spotId);
       previewSpotRemoval(spot ?? { x: seat.x, y: seat.y, zone: seat.zone, legacySeatId: seat.id });
     } else editSeat(seat, input);
-  }, !searching && !editing && !state.spotEdit && !state.photoEdit && !state.draft ? state.recentSeatId : null);
+  }, recentId, searching);
 }
 
 function changeMode(mode, selectedSeat = null) {
@@ -1134,6 +1136,7 @@ function setBusy(value) {
   ui.save.disabled = value || Boolean(state.draft?.areaId || state.draft?.needsSelection);
   renderSaveButton();
   ui.deleteSeat.disabled = value;
+  ui.showDelete.disabled = value;
   ui.cancelEdit.disabled = value;
   ui.changeLocation.disabled = value;
   ui.cancelDelete.disabled = value;
@@ -1277,7 +1280,7 @@ ui.saveSpot.addEventListener("click", async () => {
 
 ui.mode.addEventListener("click", () => {
   if (state.mode === "register") changeMode("find");
-  else requestEditorEntry({ fromButton: true });
+  else requestEditorEntry();
 });
 ui.editorMore.addEventListener("keydown", event => {
   if (event.key !== "Escape" || !ui.editorMore.open) return;

@@ -23,6 +23,7 @@ function storeFixture() {
       return { user: auth.currentUser };
     },
     getFirestore: app => app, collection: (_app, ...path) => path.join("/"),
+    where: (field, op, values) => [field, op, Array.from(values)],
     orderBy: (...args) => args, startAfter: snapshot => snapshot, limit: size => size,
     query: (...parts) => parts,
     getDocsFromServer: async query => { lastQuery = query; return nextPage; },
@@ -50,42 +51,45 @@ test("reporter is lazy, reuses separate credentials and sends one create-only co
   const f = storeFixture();
   await f.api.writeActivityEvents([]);
   assert.deepEqual(f.apps, ["seat-finder-v2"]);
-  for (const invalid of [event("auth_success"), event("search", "not a seat"), event("auth_failure", "6S9")]) {
+  for (const invalid of [event("edit_open"), event("auth_success"), event("search", "not a seat"), event("auth_failure", "6S9")]) {
     await assert.rejects(f.api.writeActivityEvents([invalid]));
   }
   assert.equal(f.authCalls(), 0);
-  const saved = [event("search", "7N1"), event("edit_open"), event("auth_failure")];
+  const saved = [event("search", "7N1"), event("auth_failure")];
   await Promise.all([f.api.writeActivityEvents(saved), f.api.writeActivityEvents([event("search_miss", "8S90")])]);
   assert.equal(f.authCalls(), 1);
   assert.deepEqual(f.apps, ["seat-finder-v2", "seat-finder-v2-reporter"]);
   assert.equal(f.requests.length, 2);
-  const [search, open] = f.requests.find(writes => writes.length === 3);
+  const [search, failure] = f.requests.find(writes => writes.length === 2);
   assert.deepEqual(search.currentDocument, { exists: false });
   assert.deepEqual(search.updateTransforms, [{ fieldPath: "receivedAt", setToServerValue: "REQUEST_TIME" }]);
   assert.deepEqual(Object.keys(search.update.fields).sort(), ["at", "kind", "seat"]);
-  assert.deepEqual(Object.keys(open.update.fields).sort(), ["at", "kind"]);
-  assert.equal(f.saved.size, 4);
+  assert.deepEqual(Object.keys(failure.update.fields).sort(), ["at", "kind"]);
+  assert.equal(f.saved.size, 3);
   // Rebatch a delivered event with a new event after a lost acknowledgement.
   await f.api.writeActivityEvents([saved[0], event("search", "9S12")]);
-  assert.equal(f.saved.size, 5);
+  assert.equal(f.saved.size, 4);
   assert.equal(f.saved.get(search.update.name), search);
 });
 
-test("editor reads one bounded page on demand and pages through timestamp ties with a document cursor", async () => {
+test("editor requests only search and authentication results before paging through timestamp ties", async () => {
   const f = storeFixture();
   await assert.rejects(f.api.listActivityPage());
   assert.equal(f.query(), undefined);
   f.api.authorize();
-  const docs = Array.from({ length: 31 }, (_, i) => ({ id: String(i), data: () => ({ kind: "edit_open", at: 33, receivedAt: {} }) }));
+  const docs = Array.from({ length: 31 }, (_, i) => ({ id: String(i), data: () => ({ kind: "auth_failure", at: 33, receivedAt: {} }) }));
   f.setPage({ docs, size: docs.length });
   const first = await f.api.listActivityPage();
   assert.equal(first.entries.length, 30);
   assert.equal(first.cursor, docs[29]);
   assert.deepEqual(Object.keys(first.entries[0]).sort(), ["at", "kind"]);
-  assert.deepEqual(f.query(), ["sites/seat-finder/activity", ["at", "desc"], 31]);
+  assert.deepEqual(f.query(), [
+    "sites/seat-finder/activity", ["kind", "in", ["search", "search_miss", "auth_success", "auth_failure"]],
+    ["at", "desc"], 31
+  ]);
   f.setPage({ docs: docs.slice(-1), size: 1 });
   const last = await f.api.listActivityPage(first.cursor);
-  assert.equal(f.query()[2], docs[29]);
+  assert.equal(f.query()[3], docs[29]);
   assert.equal(last.entries.length, 1);
   assert.equal(last.cursor, null);
   assert.deepEqual(f.apps, ["seat-finder-v2"]);

@@ -584,7 +584,7 @@ class MapView {
     });
   }
 
-  setMarkers(seats, activeId, draft, select, recentId = null) {
+  setMarkers(seats, activeId, draft, select, recentId = null, showLabels = true) {
     this.selectMarker = select;
     if (this.keyboardActiveId !== activeId && !this.markerLayer.contains(document.activeElement)) {
       this.setKeyboardMarker(null);
@@ -623,13 +623,12 @@ class MapView {
       const recent = !point.draft && point.id === recentId;
       marker.node.className = `map-marker${point.active ? " is-active" : ""}${point.draft ? " is-draft" : ""}`;
       marker.node.classList.toggle("is-removal", Boolean(point.removal));
-      marker.node.classList.toggle("is-recent", recent);
       if (!point.draft) {
         marker.node.setAttribute("aria-label", recent ? `${point.code} 방금 등록한 좌석` : `${point.code} 좌석`);
-        marker.node.title = point.code;
+        marker.node.title = showLabels ? point.code : "";
       }
-      marker.label.textContent = recent ? `✓ ${point.code}` : point.code;
-      marker.label.hidden = !(point.active || point.draft || recent);
+      marker.label.textContent = point.code;
+      marker.label.hidden = !(showLabels && point.active);
     }
 
     for (const id of remaining) {

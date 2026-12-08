@@ -167,7 +167,7 @@ function enterInspectedSeatEdit({ floor, id }) {
   }
 }
 
-function requestEditorEntry({ fromButton = false } = {}) {
+function requestEditorEntry() {
   if (state.mode !== "find" || state.busy || editorUI.dialog.open) return;
   cancelPendingEditorEntry();
   if (seatSync.canEdit) setSeatEditor(false);
@@ -188,7 +188,6 @@ function requestEditorEntry({ fromButton = false } = {}) {
   clearEditorFormError();
   renderEditorAccess();
   editorUI.dialog.showModal();
-  if (fromButton) globalThis.seatActivity?.record("edit_open");
   editorUI.password.focus();
   checkEditorScreen(pendingSeatEdit);
 }

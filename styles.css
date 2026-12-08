@@ -205,7 +205,6 @@ input[aria-invalid="true"] { border-color: #ad5146; }
   font: inherit;
 }
 .batch-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.layout-toolbar .layout-delete { color: #9a3931; }
 .layout-toolbar .selection-clear { margin: 0; padding: 0 5px; }
 #layout-region[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .layout-properties { align-items: end; }
@@ -285,30 +284,19 @@ body.is-point-entry #floor-map:focus-visible ~ .map-crosshair { display: block; 
 .map-legend { display: flex; flex-wrap: wrap; gap: 8px 15px; list-style: none; padding: 0; }
 .map-legend li { display: flex; align-items: center; gap: 6px; font-size: .8125rem; font-weight: 700; color: #57637b; white-space: nowrap; }
 .legend-target { width: 11px; height: 11px; border: 1.5px solid #576b8c; border-radius: 50%; background: #fff; }
-.legend-seat { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 .legend-landmark { width: 17px; height: 12px; border-radius: 3px; background: #dce4f9; border: 1px solid #5571b6; }
 
 .map-marker { position: absolute; display: grid; place-items: center; width: 22px; height: 22px; transform: translate(-50%, -50%); border-radius: 50%; border: 0; padding: 0; color: var(--accent); background: transparent; pointer-events: auto; }
-.map-marker::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
 body.is-point-entry .map-marker:not(.is-draft) { width: 14px; height: 14px; }
 .map-marker:hover { z-index: 2; }
 .map-marker.is-active, .map-marker.is-draft { z-index: 1; width: 26px; height: 26px; }
-.map-marker.is-active::before { width: 15px; height: 15px; }
-body[data-mode="find"] .map-marker::before { display: none; }
 .map-marker:focus-visible { border-radius: 4px; z-index: 2; }
 .map-marker.is-draft { pointer-events: none; }
 body.is-placing-spot .map-marker { pointer-events: none; }
-.map-marker.is-draft::before { width: 12px; height: 12px; background: #a5651c; }
+.map-marker.is-draft::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: #a5651c; }
 .marker-label { position: absolute; bottom: calc(100% + 7px); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(60vw, 270px); background: #284ee8; border: 1px solid #fff; border-radius: 7px; padding: 5px 8px; color: #fff; font: 750 .875rem/1.2 "Segoe UI", sans-serif; overflow-wrap: anywhere; text-align: center; box-shadow: 0 3px 8px #152b7c33; pointer-events: none; }
 .marker-label::after { content: ""; position: absolute; top: 100%; left: calc(50% - 4px); border: 4px solid transparent; border-top-color: #284ee8; }
-.map-marker.is-draft .marker-label { background: #794c19; }
-.map-marker.is-draft .marker-label::after { border-top-color: #794c19; }
-.map-marker.is-recent { z-index: 1; }
-.map-marker.is-recent .marker-label { background: #263b84; }
-.map-marker.is-recent .marker-label::after { border-top-color: #263b84; }
 .map-marker.is-removal::before { background: #ae4137; }
-.map-marker.is-removal .marker-label { background: #96392f; }
-.map-marker.is-removal .marker-label::after { border-top-color: #96392f; }
 .label-below .marker-label { top: calc(100% + 7px); bottom: auto; }
 .label-below .marker-label::after { top: auto; bottom: 100%; transform: rotate(180deg); }
 
@@ -556,6 +544,10 @@ body[data-mode="find"]:not(.has-inspected-seat) .seat-location { margin: 0; }
 #sync-undo { display: grid; place-items: center; flex: 0 0 44px; height: 44px; width: 44px; margin-inline-start: auto; padding: 0; border: 0; border-radius: 9px; color: #344563; background: #f1f3f8; touch-action: manipulation; }
 #sync-undo:disabled { background: #f6f7fa; color: #8c96a8; }
 .editor-guide { margin: 4px 0 8px; font-size: 14px; color: var(--muted); line-height: 1.45; }
+.editor-seat-shortcuts { display: flex; align-items: center; gap: 8px; }
+.editor-seat-shortcuts .editor-guide { flex: 1; }
+#start-spot-removal { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; white-space: nowrap; }
+#start-spot-removal .app-icon { width: 16px; height: 16px; }
 #layout-quick-add { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 3px; border-radius: 11px; background: #f2f4f9; }
 .placement-tool { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; min-height: 48px; padding: 3px 1px; border: 0; border-radius: 7px; background: transparent; color: #34435d; font-size: 12px; font-weight: 650; line-height: 1.25; white-space: nowrap; }
 .placement-tool .app-icon { width: 22px; height: 22px; }
@@ -601,6 +593,8 @@ body[data-mode="register"] .guide-nav .search-wrap { display: none; }
 .has-layout-selection #layout-selection > button { flex: 1; min-height: 45px; padding-inline: 4px; border: 0; border-radius: 0; color: #23324c; font-size: 12px; }
 .has-layout-selection #layout-selection > button + button { border-left: 1px solid #d9dfeb; }
 .has-layout-selection #layout-selection > button:hover, #layout-selection [aria-pressed="true"] { background: #e7edff; color: var(--accent); }
+#layout-selection > #layout-remove { flex: 0 0 44px; color: #9a3931; }
+#layout-selection > #layout-remove:hover { background: #faeeeb; }
 .is-quick-edit :is(#layout-move, #layout-dimensions, #layout-property-rotation, #layout-shape-field, #layout-label-field, #layout-snap-edge),
 .is-quick-edit :is(.map-header-actions, .admin-actions), .is-placing-part .admin-actions { display: none; }
 .is-quick-edit #layout-properties { display: flex; gap: 8px; }

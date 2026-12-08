@@ -9,7 +9,7 @@
   <link rel="icon" href="assets/seat-map.svg">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css?v=activity-log-2">
+  <link rel="stylesheet" href="styles.css?v=edit-controls-2">
   <script defer src="home-install.js?v=install-reminder-1"></script>
   <script defer src="workstations.js?v=seat-map-save-1"></script>
   <script defer src="desk-placement.js?v=seat-edit-flow-1"></script>
@@ -19,17 +19,17 @@
   <script defer src="seat-spots.js?v=touch-edit-2"></script>
   <script defer src="assets/floor-chairs.js"></script>
   <script defer src="assets/floor-worktops.js"></script>
-  <script defer src="map-view.js?v=seat-map-2"></script>
+  <script defer src="map-view.js?v=edit-controls-2"></script>
   <script defer src="desk-groups.js?v=seat-edit-flow-1"></script>
-  <script defer src="layout-editor.js?v=seat-edit-flow-1"></script>
-  <script defer src="seat-sync.js?v=activity-log-1"></script>
-  <script defer src="activity-log.js?v=activity-log-2"></script>
+  <script defer src="layout-editor.js?v=edit-controls-2"></script>
+  <script defer src="seat-sync.js?v=edit-controls-2"></script>
+  <script defer src="activity-log.js?v=edit-controls-2"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
   <script defer src="batch-entry.js?v=seat-focus-1"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
   <script defer src="seat-number-draft.js?v=seat-map-save-1"></script>
-  <script defer src="seat-inspector.js?v=activity-log-1"></script>
-  <script defer src="app.js?v=activity-log-1"></script>
+  <script defer src="seat-inspector.js?v=edit-controls-2"></script>
+  <script defer src="app.js?v=edit-controls-2"></script>
 </head>
 <body data-mode="find">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -47,6 +47,7 @@
       <symbol id="i-top-single" viewBox="0 0 24 24"><path d="M3 4h10v16H3" opacity=".38"/><path d="M13 4h7v16h-7z" fill="currentColor" fill-opacity=".12"/></symbol>
       <symbol id="i-top-double" viewBox="0 0 24 24"><path d="M3 3h10v18H3m0-9h10" opacity=".38"/><path d="M13 3h7v18h-7z" fill="currentColor" fill-opacity=".12"/><path d="M13 12h7"/></symbol>
       <symbol id="i-undo" viewBox="0 0 24 24"><path d="m9 5-6 6 6 6M4 11h9a7 7 0 0 1 7 7"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></symbol>
       <symbol id="i-tools" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
       <symbol id="i-selection" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></symbol>
       <symbol id="i-blocked" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/></symbol>
@@ -129,7 +130,10 @@
         <div class="editor-controls">
           <h2 id="map-title" hidden>좌석 점 추가</h2>
           <strong id="map-seat-code" class="sr-only" aria-live="polite" hidden></strong>
-          <p id="editor-seat-guide" class="editor-guide" hidden>빈 의자를 누르고 추천 번호를 확인한 뒤 저장하세요.</p>
+          <div class="editor-seat-shortcuts">
+            <p id="editor-seat-guide" class="editor-guide" hidden>빈 의자를 누르고 추천 번호를 확인한 뒤 저장하세요.</p>
+            <button type="button" class="text-button delete-link" id="start-spot-removal" hidden><svg class="app-icon" aria-hidden="true"><use href="#i-trash"></use></svg>좌석 점 삭제</button>
+          </div>
           <div class="map-header-actions">
             <div class="map-spot-actions" id="spot-actions" role="group" aria-label="선택한 좌석 점" hidden>
               <button type="button" class="button button-primary map-action" id="save-spot" disabled>이 위치에 추가</button>
@@ -180,6 +184,7 @@
               <button type="button" class="button button-outline map-action" id="layout-move"><svg class="app-icon" aria-hidden="true"><use href="#i-move"></use></svg>이동</button>
               <button type="button" class="button button-outline map-action" id="app-rotate" hidden><svg class="app-icon" aria-hidden="true"><use href="#i-turn"></use></svg>30° 회전</button>
               <button type="button" class="button button-outline map-action" id="app-edge" hidden><svg class="app-icon" aria-hidden="true"><use href="#i-snap"></use></svg>모서리 맞춤</button>
+              <button type="button" class="button button-outline map-action" id="layout-remove" aria-label="선택한 요소 삭제" title="선택한 요소 삭제" hidden><svg class="app-icon" aria-hidden="true"><use href="#i-trash"></use></svg></button>
             </div>
             <div class="layout-row" id="layout-edge-tools" hidden>
               <button type="button" class="button button-outline map-action" id="layout-snap-edge" aria-pressed="false">모서리 맞춤</button>
@@ -233,10 +238,10 @@
               <div class="form-actions">
                 <button type="submit" class="button button-primary" id="save-seat">저장</button>
                 <button type="button" class="button button-outline" id="cancel-edit">취소</button>
+                <button type="button" class="button button-outline delete-link" id="show-delete" hidden>번호 삭제</button>
               </div>
               <div class="seat-secondary-actions">
                 <button type="button" class="text-button" id="change-seat-location" hidden>위치 변경</button>
-                <button type="button" class="text-button delete-link" id="show-delete" hidden>좌석 삭제</button>
               </div>
             </form>
             <div class="delete-confirm" id="delete-confirm" hidden>
@@ -263,14 +268,12 @@
                   <button type="button" class="button button-outline map-action" id="layout-group" hidden>책상·좌석 묶기</button>
                   <button type="button" class="button button-outline map-action" id="layout-detach" title="책상과 그 묶음 안의 연결 의자를 함께 분리" hidden>이 책상만 분리</button>
                   <button type="button" class="button button-outline map-action" id="layout-ungroup" aria-haspopup="dialog" hidden>묶음 전체 해제</button>
-                  <button type="button" class="button button-outline map-action layout-delete" id="layout-remove">삭제</button>
                   <button type="button" class="text-button selection-clear" id="layout-clear">선택 해제</button>
                 </div>
               </div>
               <button type="button" class="button button-outline map-action" id="photo-open" aria-controls="photo-tools" aria-expanded="false" hidden>사진으로 수정</button>
               <div class="map-spot-actions" id="spot-tools" role="group" aria-label="좌석 점 관리" hidden>
                 <button type="button" class="button button-outline map-action" id="start-spot">좌석 점 추가</button>
-                <button type="button" class="button button-outline map-action" id="start-spot-removal">좌석 점 삭제</button>
               </div>
               <button type="button" class="button button-outline map-action" id="sync-open" aria-haspopup="dialog" hidden>백업·복구</button>
               <button type="button" class="button button-outline map-action" id="activity-open" aria-haspopup="dialog" aria-controls="activity-dialog">활동 로그</button>
@@ -295,7 +298,6 @@
         <div class="map-footer" id="map-footer" hidden>
           <ul class="map-legend" aria-label="범례">
             <li><span class="legend-target" aria-hidden="true"></span>미등록 좌석</li>
-            <li><span class="legend-seat" aria-hidden="true"></span>등록 좌석</li>
             <li id="landmark-legend" hidden><span class="legend-landmark" aria-hidden="true"></span>안내 구역</li>
           </ul>
           <p id="map-keyboard" class="sr-only">방향키로 이동하고 +와 - 키로 확대하거나 축소합니다. Enter 키로 도면 중앙의 위치나 좌석 점을 선택할 수 있습니다.</p>

@@ -19,7 +19,9 @@ function fixture() {
   const seatSync = { status: "ready", records: new Map() };
   const map = { setLandmarkArea() {}, setPhotoReference() {},
     setSeatLayout(points, targets, show, touch) { this.targets = targets; this.show = show; this.touch = touch; },
-    setMarkers(points, active, draft, select, recent) { this.markers = points; this.active = active; this.recent = recent; }
+    setMarkers(points, active, draft, select, recentId, showLabels) {
+      this.markers = points; this.active = active; this.showLabels = showLabels; this.recent = recentId;
+    }
   };
   const unregisteredKey = {};
   const context = { state, seatSync, ui: { landmarkLegend: {}, unregisteredKey }, mapView: map, floorPlan: { seatZone: () => "8N" },
@@ -72,6 +74,7 @@ test("viewer shows only unclaimed chair targets, including on floors with coordi
     assert.equal(map.show, false);
     assert.equal(map.active, id);
     assert.equal(map.touch, true);
+    assert.equal(map.showLabels, true);
     assert.equal(map.markers.length, 2);
   }
   state.selectedId = null;
@@ -80,16 +83,18 @@ test("viewer shows only unclaimed chair targets, including on floors with coordi
   assert.deepEqual(Array.from(map.targets, spot => spot.id), ["free"]);
 });
 
-test("registration still exposes editable chair targets and recently saved markers", () => {
+test("editing retains chair targets without map labels during selection or after saving", () => {
   const { map, state, render } = fixture();
   state.mode = "register";
   state.selectedId = state.recentSeatId = "one";
   render();
   assert.equal(map.show, true);
+  assert.equal(map.showLabels, false);
   assert.equal(map.recent, "one");
   state.draft = state.seats[0];
   render();
   assert.equal(map.show, true);
+  assert.equal(map.showLabels, false);
   assert.deepEqual(Array.from(map.targets, spot => spot.id), ["free", "claimed"]);
   assert.equal(map.recent, null);
 });
