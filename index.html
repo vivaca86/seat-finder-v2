@@ -7,7 +7,10 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=zone-toggle-1">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css?v=home-install-1">
+  <script defer src="home-install.js?v=home-install-1"></script>
   <script defer src="workstations.js?v=seat-map-save-1"></script>
   <script defer src="desk-placement.js?v=seat-edit-flow-1"></script>
   <script defer src="floor-objects.js?v=seat-map-2"></script>
@@ -49,6 +52,9 @@
   </defs></svg>
   <header class="site-header">
     <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#3861ff"/><path d="m7 22 11-14 11 4-11 15-7-2 8-11 3 1-5 7" fill="none" stroke="white" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/></svg><h1>자리 지도</h1></div>
+    <button id="home-install" type="button" hidden>
+      <span><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8 12h8m-4-4v8"/></svg>홈 화면에 추가</span>
+    </button>
     <p class="toolbar-title" id="register-page-title" hidden>좌석 편집</p>
     <div class="layout-selection-hint" id="layout-selection-hint" hidden>
       <span class="layout-hint-icon" aria-hidden="true"><svg class="app-icon"><use id="layout-hint-symbol" href="#i-selection"></use></svg></span>
@@ -314,6 +320,11 @@
     </section>
     <p class="app-notice" id="storage-message" role="alert" hidden></p>
   </main>
+  <dialog class="sync-dialog" id="home-install-help" aria-labelledby="home-install-title">
+    <div class="sync-heading"><h2 id="home-install-title">홈 화면에 추가</h2></div>
+    <ol id="home-install-steps"></ol>
+    <form method="dialog" class="form-actions"><button type="submit" class="button button-primary" autofocus>닫기</button></form>
+  </dialog>
   <dialog class="sync-dialog" id="batch-dialog" aria-labelledby="batch-title">
     <div class="sync-heading">
       <h2 id="batch-title">번호 목록으로 등록</h2>

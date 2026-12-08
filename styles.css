@@ -355,6 +355,22 @@ body {
 .brand { flex: none; display: flex; align-items: center; gap: 11px; white-space: nowrap; }
 .brand svg { width: 33px; height: 33px; }
 .brand h1 { font-size: 21px; font-weight: 750; letter-spacing: -.065em; }
+#home-install {
+  display: inline-flex; align-items: center; flex: none; min-height: 44px; padding: 0;
+  border: 0; border-radius: 7px; background: transparent; color: #e5ecff;
+}
+#home-install > span {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 29px; padding: 0 8px;
+  border: 1px solid #495979; border-radius: 7px; background: #263249;
+  font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+#home-install:active > span { background: #354563; }
+#home-install .app-icon { width: 15px; height: 15px; }
+body[data-mode="register"] #home-install { display: none; }
+#home-install-steps { margin: 0; padding-inline-start: 1.5em; font-size: 15px; line-height: 1.6; word-break: keep-all; }
+#home-install-steps li + li { margin-top: 7px; }
+#home-install-help .form-actions { justify-content: flex-end; margin-top: 18px; }
+#home-install-help .button { flex: none; min-width: 68px; min-height: 44px; }
 .toolbar-title { padding-left: 18px; border-left: 1px solid #475063; font-size: 14px; color: #c8d0df; font-weight: 600; }
 .site-header:has(.layout-selection-hint:not([hidden])) :is(.brand, .toolbar-title) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
@@ -659,6 +675,10 @@ body[data-mode="register"] .guide-nav .search-wrap { display: none; }
   .app-notice { top: 9px; }
 }
 @media (max-width: 360px) {
+  .site-header:has(#home-install:not([hidden])) {
+    gap: 4px; padding-inline: max(8px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right));
+  }
+  #home-install .app-icon { display: none; }
   body[data-mode="find"] .app-sheet {
     --dock-left: max(9px, env(safe-area-inset-left)); --dock-right: max(9px, env(safe-area-inset-right));
     --floor-button-width: 51px;
@@ -666,6 +686,10 @@ body[data-mode="register"] .guide-nav .search-wrap { display: none; }
   body[data-mode="find"] .guide-nav .toolbar-search { gap: 4px; }
   .guide-nav .search-zone-control { width: 44px; }
   .guide-nav .search-field { padding-inline: 1px; }
+}
+@media (max-width: 300px) {
+  body[data-mode="find"] #switch-mode { min-width: 44px; padding-inline: 4px; }
+  body[data-mode="find"] #switch-mode .icon { display: none; }
 }
 @media (max-height: 520px) and (max-width: 760px) {
   .site-header { height: calc(44px + env(safe-area-inset-top)); }
