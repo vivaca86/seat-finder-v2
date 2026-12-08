@@ -366,11 +366,14 @@ body {
 }
 #home-install:active > span { background: #354563; }
 #home-install .app-icon { width: 15px; height: 15px; }
-body[data-mode="register"] #home-install { display: none; }
+body[data-mode="register"] :is(#home-install, #home-install-reopen) { display: none; }
+#home-install-reopen { min-height: 44px; padding-inline: 0; }
+#home-install-ack-note { margin-top: 16px; font-size: 13px; line-height: 1.55; color: var(--muted); word-break: keep-all; }
 #home-install-steps { margin: 0; padding-inline-start: 1.5em; font-size: 15px; line-height: 1.6; word-break: keep-all; }
 #home-install-steps li + li { margin-top: 7px; }
 #home-install-help .form-actions { justify-content: flex-end; margin-top: 18px; }
 #home-install-help .button { flex: none; min-width: 68px; min-height: 44px; }
+#home-install-ack { margin-inline-end: auto; }
 .toolbar-title { padding-left: 18px; border-left: 1px solid #475063; font-size: 14px; color: #c8d0df; font-weight: 600; }
 .site-header:has(.layout-selection-hint:not([hidden])) :is(.brand, .toolbar-title) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);

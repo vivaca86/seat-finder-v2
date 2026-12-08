@@ -89,9 +89,12 @@ function inspectorSelection() {
   return { selected: [], seat: state.seats.find(entry => entry.id === (state.draft?.id ?? state.selectedId)) };
 }
 
-function showSheetSecondary(hasContent) {
+function showSheetSecondary() {
   const mobile = smallScreen.matches;
   const finding = state.mode === "find";
+  const hasContent = finding
+    ? !inspector["nearby-section"].hidden || !document.getElementById("home-install-reopen").hidden
+    : !state.layoutEdit && !state.photoEdit;
   const expanded = !finding || !mobile || sheetExpanded;
   inspector.secondary.hidden = !hasContent || !expanded;
   inspector["sheet-grip"].hidden = !finding || !mobile || !hasContent;
@@ -144,7 +147,7 @@ function renderSeatInspector() {
   }
   inspector["nearby-section"].hidden = !neighbors.length;
   renderOverviewAction(mapView.isFloorOverview);
-  showSheetSecondary(Boolean(neighbors.length) || !finding && !editing && !state.photoEdit);
+  showSheetSecondary();
 }
 
 function enterInspectedSeatEdit({ floor, id }) {
@@ -221,6 +224,7 @@ function completeEditorEntry(target) {
 }
 
 function bindSeatInspector() {
+  document.addEventListener("home-install-recoverychange", showSheetSecondary);
   inspector.nearby.addEventListener("click", event => {
     const id = event.target.closest("button")?.dataset.seatId;
     const seat = state.seats.find(entry => entry.id === id);

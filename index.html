@@ -9,8 +9,8 @@
   <link rel="icon" href="assets/seat-map.svg">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css?v=home-install-1">
-  <script defer src="home-install.js?v=home-install-1"></script>
+  <link rel="stylesheet" href="styles.css?v=install-reminder-1">
+  <script defer src="home-install.js?v=install-reminder-1"></script>
   <script defer src="workstations.js?v=seat-map-save-1"></script>
   <script defer src="desk-placement.js?v=seat-edit-flow-1"></script>
   <script defer src="floor-objects.js?v=seat-map-2"></script>
@@ -27,7 +27,7 @@
   <script defer src="batch-entry.js?v=seat-focus-1"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
   <script defer src="seat-number-draft.js?v=seat-map-save-1"></script>
-  <script defer src="seat-inspector.js?v=seat-search-2"></script>
+  <script defer src="seat-inspector.js?v=install-reminder-1"></script>
   <script defer src="app.js?v=seat-search-2"></script>
 </head>
 <body data-mode="find">
@@ -287,6 +287,7 @@
             <summary class="registered-heading"><span id="registered-title">등록된 좌석</span><span class="seat-count" id="registered-count">0석</span></summary>
             <div id="registered-list"></div>
           </details>
+          <button type="button" class="text-button" id="home-install-reopen" hidden>홈 화면에 추가</button>
         </div>
         <span class="map-coverage" id="map-coverage" hidden></span>
         <div class="map-footer" id="map-footer" hidden>
@@ -323,7 +324,11 @@
   <dialog class="sync-dialog" id="home-install-help" aria-labelledby="home-install-title">
     <div class="sync-heading"><h2 id="home-install-title">홈 화면에 추가</h2></div>
     <ol id="home-install-steps"></ol>
-    <form method="dialog" class="form-actions"><button type="submit" class="button button-primary" autofocus>닫기</button></form>
+    <p id="home-install-ack-note" hidden>‘이미 추가했어요’를 누르면 상단 버튼을 30일간 숨깁니다. 그동안에도 좌석 목록 하단에서 다시 추가할 수 있어요.</p>
+    <form method="dialog" class="form-actions">
+      <button type="button" class="button button-outline" id="home-install-ack" aria-describedby="home-install-ack-note" hidden>이미 추가했어요</button>
+      <button type="submit" class="button button-primary" autofocus>닫기</button>
+    </form>
   </dialog>
   <dialog class="sync-dialog" id="batch-dialog" aria-labelledby="batch-title">
     <div class="sync-heading">
