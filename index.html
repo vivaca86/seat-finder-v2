@@ -9,7 +9,7 @@
   <link rel="icon" href="assets/seat-map.svg">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css?v=zone-touch-width-1">
+  <link rel="stylesheet" href="styles.css?v=seat-search-hint-1">
   <script defer src="home-install.js?v=install-reminder-1"></script>
   <script defer src="workstations.js?v=seat-map-save-1"></script>
   <script defer src="desk-placement.js?v=seat-edit-flow-1"></script>
@@ -93,7 +93,10 @@
               <label for="search-code" class="sr-only">좌석 번호 또는 층</label>
               <div class="search-field">
                 <button type="submit" class="icon-button search-submit" aria-label="찾기" title="찾기"><span class="icon icon-search" aria-hidden="true"></span></button>
-                <input id="search-code" type="text" inputmode="numeric" placeholder="좌석 번호" maxlength="48" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" aria-describedby="search-message">
+                <div class="search-entry">
+                  <input id="search-code" type="text" inputmode="numeric" placeholder=" " maxlength="48" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" aria-describedby="search-hint search-message">
+                  <span id="search-hint" class="search-hint">좌석번호 전체 또는 층 선택 후 번호를 입력해 주세요</span>
+                </div>
                 <button type="button" class="icon-button" id="search-keyboard" aria-label="문자 키보드로 전환" aria-controls="search-code">ABC</button>
                 <button type="button" class="icon-button" id="clear-search" aria-label="검색어 지우기" title="검색어 지우기" hidden><svg class="app-icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="m4 4 12 12m0-12L4 16"/></svg></button>
                 <kbd aria-hidden="true">/</kbd>
