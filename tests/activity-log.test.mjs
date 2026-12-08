@@ -112,7 +112,7 @@ test("background flush is not duplicated, unavailable logging eventually stops r
   assert.equal(f.reads.length, 0);
 });
 
-test("only editors fetch on demand; page navigation is bounded and timestamps include Seoul seconds", async () => {
+test("editors see Seoul timestamps, search or edit targets, and results on each activity page", async () => {
   const f = fixture();
   f.ui.open.click();
   assert.equal(f.ui.dialog.open, false);
@@ -121,18 +121,27 @@ test("only editors fetch on demand; page navigation is bounded and timestamps in
   const at = Date.parse("2026-12-08T15:04:05Z");
   f.store.listActivityPage = async cursor => {
     f.reads.push(cursor);
-    return cursor ? { entries: [{ kind: "auth_failure", at }], cursor: null } :
-      { entries: [{ kind: "search", seat: "8N12", at }, { kind: "auth_success", at }], cursor: "older" };
+    return cursor
+      ? { entries: [{ kind: "auth_failure", at }, { kind: "search_miss", seat: "7S99", at }], cursor: null }
+      : { entries: [{ kind: "search", seat: "8N12", at }, { kind: "edit_open", at }, { kind: "auth_success", at }], cursor: "older" };
   };
+  const rows = () => f.ui.list.children.map(row => row.children.map(node => (node.textContent ?? node).trim()).join(" "));
+  const date = "2026-12-09 00:04:05";
   f.ui.open.click();
   await settle();
-  assert.deepEqual(f.ui.list.children[0].children.map(n => n.textContent), ["2026-12-09 00:04:05", "좌석 검색", "8N12"]);
-  assert.equal(f.ui.list.children[1].dataset.kind, "auth_success");
+  assert.deepEqual(rows(), [
+    date + " - 8N12 - 성공",
+    date + " - 편집 접근 - 시도",
+    date + " - 편집 접근 - 성공"
+  ]);
+  assert.equal(f.ui.more.hidden, false);
   f.ui.more.click();
   await settle();
   assert.equal(f.ui.more.hidden, true);
-  assert.equal(f.ui.list.children.length, 1);
-  assert.equal(f.ui.list.children[0].dataset.kind, "auth_failure");
+  assert.deepEqual(rows(), [
+    date + " - 편집 접근 - 실패",
+    date + " - 7S99 - 실패"
+  ]);
   f.ui.refresh.click();
   await settle();
   assert.deepEqual(f.reads, [null, "older", null]);

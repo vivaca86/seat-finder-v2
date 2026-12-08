@@ -1,10 +1,9 @@
 (() => {
   "use strict";
   const seatCode = /^[2-9][NS][0-9]{1,46}$/;
-  const labels = new Map([
-    ["search", "좌석 검색"], ["search_miss", "좌석 검색 · 결과 없음"],
-    ["edit_open", "편집 버튼 누름"], ["auth_success", "비밀번호 인증 성공"],
-    ["auth_failure", "비밀번호 인증 실패"]
+  const outcomes = new Map([
+    ["search", "성공"], ["search_miss", "실패"],
+    ["edit_open", "시도"], ["auth_success", "성공"], ["auth_failure", "실패"]
   ]);
   const pending = [];
   const maxPending = 80;
@@ -69,7 +68,10 @@
 
   function row(entry) {
     const date = new Date(entry.at);
-    if (!labels.has(entry.kind) || !Number.isFinite(entry.at) || !Number.isFinite(date.getTime())) return null;
+    const outcome = outcomes.get(entry.kind);
+    if (!outcome || !Number.isFinite(entry.at) || !Number.isFinite(date.getTime())) return null;
+    const isSearch = entry.kind === "search" || entry.kind === "search_miss";
+    if (isSearch && !seatCode.test(entry.seat)) return null;
     dateFormat ??= new Intl.DateTimeFormat("sv-SE", {
       timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
       hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
@@ -79,14 +81,11 @@
     const time = document.createElement("time");
     time.dateTime = date.toISOString();
     time.textContent = dateFormat.format(date);
-    const label = document.createElement("span");
-    label.textContent = labels.get(entry.kind);
-    item.append(time, label);
-    if ((entry.kind === "search" || entry.kind === "search_miss") && seatCode.test(entry.seat)) {
-      const seat = document.createElement("strong");
-      seat.textContent = entry.seat;
-      item.append(seat);
-    }
+    const target = document.createElement("strong");
+    target.textContent = isSearch ? entry.seat : "편집 접근";
+    const result = document.createElement("span");
+    result.textContent = outcome;
+    item.append(time, " - ", target, " - ", result);
     return item;
   }
 

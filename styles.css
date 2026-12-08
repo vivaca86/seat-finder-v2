@@ -613,7 +613,7 @@ body[data-mode="register"] .guide-nav .search-wrap { display: none; }
 .map-legend li { font-size: 11px; font-weight: 550; }
 .app-notice { position: absolute; z-index: 4; right: 15px; top: 12px; margin: 0; max-width: 85%; padding: 8px 12px; background: #fff0ee; border-radius: 9px; }
 .sync-dialog { border-radius: 16px; padding: 22px; box-shadow: 0 18px 64px #12203a33; }
-#activity-dialog { width: min(480px, calc(100% - 24px)); }
+#activity-dialog { width: min(480px, calc(100% - 24px)); padding-inline: clamp(10px, 5vw - 6px, 22px); }
 #activity-dialog[open] { display: flex; flex-direction: column; max-height: min(740px, calc(100dvh - 24px)); }
 #activity-dialog .sync-heading { flex: none; margin-bottom: 12px; }
 .activity-timezone { margin-top: 4px; font-size: 12px; color: var(--muted); }
@@ -622,13 +622,15 @@ body[data-mode="register"] .guide-nav .search-wrap { display: none; }
 #activity-status:empty { margin: 0; }
 #activity-list { min-height: 0; margin: 0; padding: 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
 #activity-list li {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 10px;
-  min-height: 54px; padding: 9px 2px; border-top: 1px solid var(--line);
+  display: grid; grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr) auto max-content;
+  align-items: baseline; column-gap: clamp(4px, 1vw, 10px); min-height: 40px;
+  padding: 10px 2px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted);
 }
-#activity-list time { grid-column: 1 / -1; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
-#activity-list li > span { font-size: 14px; }
-#activity-list li > strong { color: var(--accent); font-size: 14px; overflow-wrap: anywhere; max-width: 13ch; }
-#activity-list [data-kind="auth_failure"] > span { color: #a3322a; }
+#activity-list time { font-size: 12px; font-variant-numeric: tabular-nums; }
+#activity-list li > strong { color: var(--ink); overflow-wrap: anywhere; }
+#activity-list li > span { white-space: nowrap; }
+#activity-list :is([data-kind="search"], [data-kind="auth_success"]) > span { color: var(--accent); }
+#activity-list :is([data-kind="search_miss"], [data-kind="auth_failure"]) > span { color: #a3322a; }
 .activity-actions { display: flex; flex: none; justify-content: space-between; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .activity-actions .button { min-height: 44px; }
 
