@@ -35,7 +35,7 @@ function browser(url, navigationType = "navigate") {
       state.floor = floor; state.selectedId = null; state.query = ""; ui.search.value = "";
       context.pendingSeatSearch = context.pendingFindAddress = null;
     },
-    locateSeat(seat) { state.selectedId = seat.id; }, renderFind() {}
+    locateSeat(seat) { state.selectedId = seat.id; context.alignSearchZone(seat); }, renderFind() {}
   };
   runInNewContext(searchCodes + navigation, context);
   return context;
@@ -168,10 +168,10 @@ function searchPage() {
   return b;
 }
 
-test("an ambiguous short exact code shows all longer candidates and Enter confirms the exact code", () => {
+test("typing an exact code selects it even when longer numbers share its prefix; Enter commits it", () => {
   const b = searchPage();
   b.showSeatSearch("8N6");
-  assert.equal(b.state.selectedId, null);
+  assert.equal(b.state.selectedId, "8N6");
   assert.equal(b.state.query, "8N6");
   assert.deepEqual(Array.from(b.findMatches("8N6"), seat => seat.code), ["8N6", "8N60", "8N66"]);
   assert.equal(b.history.entries.length, 0);
@@ -185,10 +185,13 @@ test("an ambiguous short exact code shows all longer candidates and Enter confir
 test("a zone and partial number can show longer candidates even when the short code is unassigned", () => {
   const b = searchPage();
   b.state.seats = ["7N40", "7N41", "7S4"].map(code => ({ code, id: code }));
-  for (const query of ["7", "7N", "4", "7N9"]) {
+  for (const query of ["7", "7N", "4"]) {
     b.showSeatSearch(query);
     assert.equal(b.state.query, "");
   }
+  b.showSeatSearch("7N9");
+  assert.equal(b.state.query, "7N9");
+  assert.equal(b.state.selectedId, null);
   b.showSeatSearch("7N4");
   assert.equal(b.state.selectedId, null);
   assert.equal(b.state.query, "7N4");
@@ -260,7 +263,7 @@ function interactiveSearch(codes, { ready = true, side = "S" } = {}) {
 test("live numeric input and Enter use only the chosen side; a complete seat number searches its own floor", () => {
   const b = interactiveSearch(["8S6", "8S60", "8N6", "8N60", "9N006"]);
   b.type("6");
-  assert.equal(b.state.selectedId, null);
+  assert.equal(b.state.selectedId, "8S6");
   assert.equal(b.state.query, "8S6");
   assert.deepEqual(Array.from(b.findMatches(b.state.query), seat => seat.code), ["8S6", "8S60"]);
   b.submit();
@@ -270,7 +273,7 @@ test("live numeric input and Enter use only the chosen side; a complete seat num
   b.type("9n-006");
   assert.equal(b.state.floor, "9");
   assert.equal(b.state.selectedId, "9N006");
-  assert.equal(b.ui.searchZone.value, "S");
+  assert.equal(b.ui.searchZone.value, "N");
   assert.equal(b.ui.search.value, "9n-006");
 });
 
@@ -280,12 +283,21 @@ test("mobile search opens with a numeric keypad and can switch to enter a full s
   const b = interactiveSearch(["8S007", "9N007"]);
   const { search, searchKeyboard, clearSearch } = b.ui;
   search.inputMode = "numeric";
-  search.focus = () => { b.document.activeElement = search; };
+  search.value = "912";
+  Object.assign(search, { selectionStart: 1, selectionEnd: 2, selectionDirection: "backward" });
+  search.focus = () => {
+    b.document.activeElement = search;
+    search.selectionStart = search.selectionEnd = search.value.length;
+  };
   search.blur = () => { b.document.activeElement = null; };
+  search.setSelectionRange = (start, end, direction) => {
+    Object.assign(search, { selectionStart: start, selectionEnd: end, selectionDirection: direction });
+  };
   for (const mode of ["text", "numeric", "text"]) {
     searchKeyboard.dispatchEvent(new Event("click"));
     assert.equal(search.inputMode, mode);
     assert.equal(b.document.activeElement, search);
+    assert.deepEqual([search.value, search.selectionStart, search.selectionEnd, search.selectionDirection], ["912", 1, 2, "backward"]);
   }
   b.type("9N007");
   b.submit();
@@ -308,7 +320,7 @@ test("an arriving and a later unchanged snapshot preserve shorthand for live and
     assert.equal(b.pendingSeatSearch, null);
     b.arrive();
     assert.equal(b.ui.search.value, "ｎ-００７");
-    assert.equal(b.ui.searchZone.value, "S");
+    assert.equal(b.ui.searchZone.value, "N");
   }
 });
 
@@ -499,6 +511,9 @@ test("switching zone mid-number keeps the typed prefix even if only one longer n
   assert.equal(b.ui.search.value, "11");
   assert.equal(b.state.selectedId, null);
   b.submit();
+  assert.equal(b.state.selectedId, null);
+  assert.equal(b.ui.search.value, "11");
+  b.selectSearchResult(b.findMatches("8S11")[0]);
   assert.equal(b.state.selectedId, "8S110");
 });
 
@@ -511,6 +526,75 @@ test("a late snapshot never selects the previous number when the visible input h
   assert.equal(b.pendingSeatSearch, null);
   assert.equal(b.state.selectedId, null);
   assert.equal(b.ui.search.value, "008");
+});
+
+test("submitting a partial number never opens its only candidate, even after the floor arrives", () => {
+  for (const ready of [false, true]) {
+    const b = interactiveSearch(["8S25"], { ready });
+    b.type("2");
+    b.submit();
+    if (!ready) b.arrive();
+    assert.equal(b.state.selectedId, null);
+    assert.equal(b.state.query, "8S2");
+    assert.equal(b.ui.search.value, "2");
+    assert.equal(new URL(b.location.href).searchParams.has("seat"), false);
+    assert.deepEqual(Array.from(b.findMatches(b.state.query), seat => seat.code), ["8S25"]);
+  }
+});
+
+test("the opposite side is an explicit suggestion; Back restores the original scope and relative number", () => {
+  const b = interactiveSearch(["8N460", "8S46", "9S46"], { side: "N" });
+  const { result } = b.ui;
+  result.replaceChildren = (...nodes) => { result.nodes = nodes; };
+  result.append = (...nodes) => { result.nodes.push(...nodes); };
+  result.querySelector = selector => selector === ".seat-list" ? result.nodes?.find(node => node.rows) : null;
+  let focused;
+  result.querySelectorAll = () => result.nodes.filter(node => node.rows).flatMap(node => Array.from(node.rows, seat => ({
+    querySelector: () => ({ textContent: seat.code }), focus() { focused = seat.code; }
+  })));
+  b.element = (_tag, _className, text) => ({ text });
+  b.seatList = (rows, pick) => ({ rows, pick, scrollTop: 0 });
+  b.requestAnimationFrame = callback => callback();
+  runInNewContext(source.slice(source.indexOf("function renderSeatMatches("), source.indexOf("function presentQuery(")), b);
+  b.renderFind = () => {
+    if (!b.state.selectedId && b.state.query) b.renderSeatMatches(b.state.query);
+    else result.replaceChildren();
+  };
+  b.presentQuery = query => { b.state.query = query; b.state.selectedId = null; b.renderFind(); };
+  b.type("46");
+  b.submit();
+  assert.equal(b.state.selectedId, null);
+  assert.equal(result.nodes[0].text.includes("8N46"), true);
+  assert.deepEqual(result.nodes.filter(node => node.rows).flatMap(node => Array.from(node.rows, row => row.code)), ["8N460", "8S46"]);
+  const previousUrl = b.location.href;
+  const originalPush = b.history.pushState.bind(b.history);
+  let previous;
+  b.history.pushState = (...args) => { previous = b.history.state; originalPush(...args); };
+  const suggestion = result.nodes.at(-1);
+  suggestion.pick(suggestion.rows[0]);
+  assert.equal(b.state.selectedId, "8S46");
+  assert.equal(b.ui.search.value, "46");
+  assert.equal(b.ui.searchZone.value, "S");
+  assert.equal(b.history.state.findSide, "S");
+  assert.equal(previous.findSide ?? "N", "N");
+  b.history.state = previous;
+  b.location.href = previousUrl;
+  b.restoreFindAddress({ type: "popstate" });
+  assert.equal(b.ui.searchZone.value, "N");
+  assert.equal(b.ui.search.value, "46");
+  assert.equal(b.state.query, "8N46");
+  assert.equal(b.state.selectedId, null);
+  assert.equal(focused, "8S46");
+});
+
+test("revisiting previous search results resolves a newly available exact number and preserves the original input", () => {
+  const b = interactiveSearch(["8S25", "8S2"], { side: "S" });
+  b.location.href = "https://example.test/?floor=8";
+  b.history.state = { findSide: "S", findResults: { input: "2", query: "8S2" } };
+  b.restoreFindAddress({ type: "popstate" });
+  assert.equal(b.state.selectedId, "8S2");
+  assert.equal(b.ui.search.value, "2");
+  assert.equal(new URL(b.location.href).searchParams.get("seat"), "8S2");
 });
 
 test("an explicit side preference survives a same-tab reload while a fresh shared seat link follows its full code", () => {
@@ -533,7 +617,8 @@ test("an explicit side preference survives a same-tab reload while a fresh share
   fresh.state.seats = [{ id: "shared", code: "8S66" }];
   fresh.seatSync.status = "ready";
   fresh.finishFindAddress();
-  assert.equal(fresh.ui.searchZone.value, "N");
-  assert.equal(fresh.ui.searchZoneToggle.textContent, "N");
+  assert.equal(fresh.ui.searchZone.value, "S");
+  assert.equal(fresh.ui.searchZoneToggle.textContent, "S");
+  assert.equal(fresh.history.state.findSide, "S");
   assert.equal(fresh.state.selectedId, "shared");
 });

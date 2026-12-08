@@ -7,7 +7,7 @@
   <meta name="description" content="층별 도면에서 좌석 번호로 위치를 찾고 좌석을 등록합니다.">
   <title>자리 지도</title>
   <link rel="icon" href="assets/seat-map.svg">
-  <link rel="stylesheet" href="styles.css?v=mobile-floor-search-1">
+  <link rel="stylesheet" href="styles.css?v=seat-search-2">
   <script defer src="workstations.js?v=seat-map-save-1"></script>
   <script defer src="desk-placement.js?v=seat-edit-flow-1"></script>
   <script defer src="floor-objects.js?v=seat-map-2"></script>
@@ -24,8 +24,8 @@
   <script defer src="batch-entry.js?v=seat-focus-1"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
   <script defer src="seat-number-draft.js?v=seat-map-save-1"></script>
-  <script defer src="seat-inspector.js?v=seat-map-2"></script>
-  <script defer src="app.js?v=mobile-floor-search-1"></script>
+  <script defer src="seat-inspector.js?v=seat-search-2"></script>
+  <script defer src="app.js?v=seat-search-2"></script>
 </head>
 <body data-mode="find">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -110,7 +110,11 @@
             <div class="seat-copy">
               <p class="seat-context"><span aria-hidden="true"></span><span id="app-seat-context">층별 도면</span></p>
               <h2 id="app-seat-title">6층</h2>
-              <p class="seat-location"><svg class="app-icon" aria-hidden="true"><use href="#i-pin"></use></svg><span id="app-seat-location">좌석 지도</span></p>
+              <p class="seat-location">
+                <svg class="app-icon" aria-hidden="true"><use href="#i-pin"></use></svg>
+                <span id="app-seat-location">좌석 지도</span>
+                <span id="unregistered-key" hidden><span class="legend-target" aria-hidden="true"></span>번호 미등록</span>
+              </p>
             </div>
             <button id="app-overview" type="button" title="층 전체 보기" aria-label="층 전체 도면 보기"><canvas id="app-mini-map" width="156" height="124" aria-hidden="true"></canvas><svg class="app-icon" aria-hidden="true"><use href="#i-expand"></use></svg></button>
           </div>

@@ -28,7 +28,7 @@ const ui = {
   spotActions: byId("spot-actions"), saveSpot: byId("save-spot"), cancelSpot: byId("cancel-spot"), spotReview: byId("spot-review"),
   editorMore: byId("editor-more"),
   zoomIn: byId("zoom-in"), zoomOut: byId("zoom-out"), reset: byId("map-reset"),
-  storageMessage: byId("storage-message"), landmarkLegend: byId("landmark-legend")
+  storageMessage: byId("storage-message"), landmarkLegend: byId("landmark-legend"), unregisteredKey: byId("unregistered-key")
 };
 
 const state = {
@@ -348,8 +348,11 @@ function rememberFindAddress(seat = "", { replace = false, results = null } = {}
   if (state.mode !== "find") return;
   const url = findAddressUrl(state.floor, seat);
   const current = history.state ?? {};
-  if (url.href === location.href && !results && !current.findResults && !current.findReloadFloor) return;
+  const side = ui.searchZone.value;
+  if (url.href === location.href && !results && !current.findResults && !current.findReloadFloor &&
+      (current.findSide ?? "N") === side) return;
   const next = { ...current };
+  if (side === "S" || current.findSide) next.findSide = side;
   delete next.findReloadFloor;
   if (results) next.findResults = results;
   else delete next.findResults;
@@ -396,7 +399,14 @@ function finishFindAddress() {
   } else if (target.results) {
     const { input, query } = target.results;
     ui.search.value = typeof input === "string" && resolveSeatSearch(input, target.floor, ui.searchZone.value) === query ? input : query;
-    presentQuery(target.results.query);
+    const exact = state.seats.find(seat => codeKey(seat.code) === query);
+    if (exact) {
+      state.query = query;
+      locateSeat(exact, { fillInput: false });
+      rememberFindAddress(exact.code, { replace: true });
+      return;
+    }
+    presentQuery(query);
     const scroll = inspector.sheet.querySelector(".sheet-scroll");
     requestAnimationFrame(() => {
       if (state.mode !== "find" || state.query !== target.results.query || state.floor !== target.floor) return;
@@ -414,6 +424,14 @@ function renderSearchZoneToggle() {
   const side = ui.searchZone.value;
   ui.searchZoneToggle.textContent = side;
   ui.searchZoneToggle.setAttribute("aria-label", `검색 구역 ${side}, ${side === "N" ? "S" : "N"}로 전환`);
+}
+
+function alignSearchZone(seat) {
+  const side = seatPrefix.exec(codeKey(seat.code))?.[2] ?? seat.zone?.slice(-1);
+  if ((side === "N" || side === "S") && side !== ui.searchZone.value) {
+    ui.searchZone.value = side;
+    renderSearchZoneToggle();
+  }
 }
 
 function restoreFindAddress(event, reload = false) {
@@ -618,17 +636,35 @@ function renderFind() {
     return;
   }
 
-  if (state.query) {
-    const matches = findMatches(state.query);
-    if (matches.length) {
-      ui.result.replaceChildren(element("p", "list-summary", `검색 결과 ${matches.length}석`), seatList(matches, selectSearchResult));
-    } else {
-      const message = seatSync.status === "ready" || seatSync.records.has(state.floor) ?
-        "일치하는 좌석이 없습니다." : syncSearchMessage();
-      ui.result.replaceChildren(element("p", "empty-copy", message));
+  if (state.query) renderSeatMatches(state.query);
+  else ui.result.replaceChildren();
+}
+
+function renderSeatMatches(query) {
+  const matches = findMatches(query);
+  const numbered = /^([1-9]\d*)([NS])(\d+)$/.exec(query);
+  const ready = seatSync.status === "ready" || seatSync.records.has(state.floor);
+  if (!matches.length && !ready) {
+    ui.result.replaceChildren(element("p", "empty-copy", syncSearchMessage()));
+    return;
+  }
+  ui.result.replaceChildren();
+  const missingNumber = numbered && !matches.some(seat => codeKey(seat.code) === query);
+  if (missingNumber || !matches.length) {
+    ui.result.append(element("p", "empty-copy", `${query} 좌석을 찾을 수 없습니다.`));
+  }
+  if (matches.length) {
+    const summary = missingNumber ? `비슷한 번호 ${matches.length}석` : `검색 결과 ${matches.length}석`;
+    ui.result.append(element("p", "list-summary", summary), seatList(matches, selectSearchResult));
+  }
+  if (missingNumber && numbered[1] === state.floor) {
+    const otherSide = numbered[2] === "N" ? "S" : "N";
+    const otherCode = state.floor + otherSide + numbered[3];
+    const other = state.seats.find(seat => codeKey(seat.code) === otherCode);
+    if (other) {
+      ui.result.append(element("p", "list-summary", `${otherSide} 구역의 같은 번호`), seatList([other], seat =>
+        selectSearchResult(seat, { fillInput: !/^\d+$/.test(codeKey(ui.search.value)) })));
     }
-  } else {
-    ui.result.replaceChildren();
   }
 }
 
@@ -799,6 +835,7 @@ function renderPins() {
   const pickTouchSeats = !state.confirming && !state.photoEdit && state.spotEdit?.mode !== "add" &&
     !(editing && (state.layoutEdit.action || state.layoutEdit.properties || state.layoutEdit.region));
   const showTargets = searching ? !selected && (seatSync.status === "ready" || seatSync.records.has(state.floor)) : !editing;
+  ui.unregisteredKey.hidden = !searching || !showTargets || targets.length === 0;
   mapView.setSeatLayout(points, targets, showTargets, pickTouchSeats);
   mapView.setPhotoReference(state.photoEdit && !photoLayout ? state.photoEdit : null);
   if (photoLayout) mapView.setFloorParts(activeFloorParts(photoLayout), []);
@@ -1260,21 +1297,19 @@ function showSeatSearch(query, action = "input", { showWholeFloor = true, focusM
   const exact = matches.length && codeKey(matches[0].code) === query ? matches[0] : null;
   if (action !== "input") {
     const submitting = action === "submit";
-    const choice = exact ?? ((submitting || document.activeElement !== ui.search) && matches.length === 1 ? matches[0] : null);
-    if (choice) {
-      selectSearchResult(choice, { showWholeFloor, focusMap: submitting && focusMap, fillInput: !exact });
+    if (exact) {
+      selectSearchResult(exact, { showWholeFloor, focusMap: submitting && focusMap, fillInput: false });
       return;
     }
     // A completed search, including a miss, no longer represents the previously selected seat.
     if (!pendingSeatSearch) rememberFindAddress("", { results: { query, input: ui.search.value, scroll: 0 } });
     presentQuery(query);
-    if (submitting && matches.length > 1 && smallScreen.matches && focusMap) ui.search.focus({ preventScroll: true });
-  } else if (exact && matches.length === 1) {
+    if (submitting && matches.length && smallScreen.matches && focusMap) ui.search.focus({ preventScroll: true });
+  } else if (exact) {
     state.query = query;
     locateSeat(exact, { fillInput: false, showWholeFloor: showWholeFloor && state.selectedId !== exact.id });
   } else {
-    const numberedPrefix = /^[1-9]\d*[NS]\d/.test(query) && matches.some(seat => codeKey(seat.code).startsWith(query));
-    presentQuery(exact || numberedPrefix ? query : "");
+    presentQuery(/^[1-9]\d*[NS]\d/.test(query) ? query : "");
   }
 }
 
@@ -1351,8 +1386,9 @@ ui.result.addEventListener("keydown", event => {
   const row = event.target.closest(".seat-row");
   if (!row || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
   event.preventDefault();
-  const next = event.key === "ArrowDown" ? row.parentElement.nextElementSibling : row.parentElement.previousElementSibling;
-  if (next) next.querySelector(".seat-row").focus();
+  const rows = Array.from(ui.result.querySelectorAll(".seat-row"));
+  const next = rows[rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1)];
+  if (next) next.focus();
   else if (event.key === "ArrowUp") ui.search.focus();
 });
 document.addEventListener("keydown", event => {
@@ -1392,10 +1428,13 @@ function setSearchKeyboard(mode) {
   ui.searchKeyboard.setAttribute("aria-label", numeric ? "문자 키보드로 전환" : "숫자 키패드로 전환");
 }
 
+keepInputFocusOnPress(ui.searchKeyboard, ui.search);
 ui.searchKeyboard.addEventListener("click", () => {
+  const { selectionStart, selectionEnd, selectionDirection } = ui.search;
   if (document.activeElement === ui.search) ui.search.blur();
   setSearchKeyboard(ui.search.inputMode === "numeric" ? "text" : "numeric");
   ui.search.focus({ preventScroll: true });
+  ui.search.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
 });
 ui.clearSearch.addEventListener("click", () => {
   setSearchKeyboard("numeric");
@@ -1632,9 +1671,12 @@ function renderUpdatedSeatData() {
     if (!seat) {
       state.selectedId = null;
       state.query = currentSeatSearch();
-    } else if (ui.search.value && currentSeatSearch() !== codeKey(seat.code)) {
-      ui.search.value = seat.code;
-      state.query = codeKey(seat.code);
+    } else {
+      if (oldSeat?.zone !== seat.zone) alignSearchZone(seat);
+      if (ui.search.value && currentSeatSearch() !== codeKey(seat.code)) {
+        ui.search.value = seat.code;
+        state.query = codeKey(seat.code);
+      }
     }
     if (wasInAddress && oldSeat.code !== seat?.code) rememberFindAddress(seat?.code, { replace: true });
   }

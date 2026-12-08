@@ -33,6 +33,7 @@ function renderMobileLayoutScope(items, placement) {
 function locateSeat(seat, { fillInput = true, showWholeFloor = true } = {}) {
   pendingSeatSearch = null;
   state.selectedId = seat.id;
+  if (state.mode === "find") alignSearchZone(seat);
   if (fillInput) ui.search.value = seat.code;
   showMessage(ui.searchMessage, "");
   showMessage(ui.spotMessage, "");

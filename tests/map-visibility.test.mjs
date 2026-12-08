@@ -21,24 +21,42 @@ function fixture() {
     setSeatLayout(points, targets, show, touch) { this.targets = targets; this.show = show; this.touch = touch; },
     setMarkers(points, active, draft, select, recent) { this.markers = points; this.active = active; this.recent = recent; }
   };
-  const context = { state, seatSync, ui: { landmarkLegend: {} }, mapView: map, floorPlan: { seatZone: () => "8N" },
+  const unregisteredKey = {};
+  const context = { state, seatSync, ui: { landmarkLegend: {}, unregisteredKey }, mapView: map, floorPlan: { seatZone: () => "8N" },
     allSeatSpots: () => spots, legacyArea: id => id,
     photoPreviewLayout: () => null, visibleLayoutPlacement: () => null, renderLayoutDrawing() {} };
   runInNewContext(read("seat-spots.js") + app.slice(app.indexOf("function claimedSpotId("), app.indexOf("function sameSeatRecord("))
     + app.slice(app.indexOf("function renderPins("), app.indexOf("function changeMode(")), context);
-  return { map, state, seatSync, render: context.renderPins };
+  return { map, state, seatSync, unregisteredKey, render: context.renderPins };
 }
 
 test("viewer waits for registration data before marking chairs as unregistered", () => {
-  const { map, state, seatSync, render } = fixture();
+  const { map, state, seatSync, unregisteredKey, render } = fixture();
   for (const status of ["starting", "unavailable", "offline"]) {
     seatSync.status = status;
     render();
     assert.equal(map.show, false);
+    assert.equal(unregisteredKey.hidden, true);
   }
   seatSync.records.set(state.floor, {});
   render();
   assert.equal(map.show, true);
+  assert.equal(unregisteredKey.hidden, false);
+});
+
+test("the unregistered key follows the circles shown to visitors", () => {
+  const { state, unregisteredKey, render } = fixture();
+  state.selectedId = "one";
+  render();
+  assert.equal(unregisteredKey.hidden, true);
+  state.selectedId = null;
+  state.seats.push({ id: "last", code: "8N4", spotId: "free", x: 10, y: 10 });
+  render();
+  assert.equal(unregisteredKey.hidden, true);
+  state.seats.pop();
+  state.mode = "register";
+  render();
+  assert.equal(unregisteredKey.hidden, true);
 });
 
 test("viewer shows only unclaimed chair targets, including on floors with coordinate-only registrations", () => {
