@@ -34,6 +34,8 @@ class MapView {
     this.rotationHandle = stage.querySelector(".map-rotation-handle");
     this.markerLayer = markerLayer;
     this.markers = new Map();
+    this.reviewLayer = stage.querySelector(".review-marker-layer");
+    this.reviewMarkers = new Map();
     this.seatPoints = [];
     this.seatTargets = [];
     this.pick = pick;
@@ -349,7 +351,8 @@ class MapView {
       this.adjacentMarker(marker, event.key)?.node.focus({ preventScroll: true });
     });
     const stage = this.canvas.parentElement;
-    const isMapSurface = node => node === this.canvas || node === stage || node === this.rotationHandle || this.markerLayer.contains(node);
+    const isMapSurface = node => node === this.canvas || node === stage || node === this.rotationHandle ||
+      this.markerLayer.contains(node) || this.reviewLayer?.contains(node);
     stage.addEventListener("wheel", event => {
       if (!isMapSurface(event.target)) return;
       event.preventDefault();
@@ -418,7 +421,8 @@ class MapView {
       touchStart = null;
       if (event.button !== 0) return;
       const onGrip = event.target === this.rotationHandle;
-      if (!onGrip && event.target !== this.canvas && (event.pointerType !== "touch" || !isMapSurface(event.target))) return;
+      const onReview = this.reviewLayer?.contains(event.target);
+      if (!onGrip && !onReview && event.target !== this.canvas && (event.pointerType !== "touch" || !isMapSurface(event.target))) return;
       const point = this.screenPoint(event);
       if (this.pointers.size === 0) {
         if (event.pointerType === "touch" && !event.isPrimary) return;
@@ -426,7 +430,10 @@ class MapView {
           zoom: this.zoom, x: this.center.x, y: this.center.y, scale: this.scale };
         this.downPoint = point;
         this.moved = false;
-        if (onGrip) {
+        if (onReview) {
+          frame.reviewMarker = this.nearestReviewMarker(point, event.target.dataset.reviewId);
+          frame.reviewPoint = frame.reviewMarker?.point;
+        } else if (onGrip) {
           this.rotationDrag = this.beginRotationDrag?.(event);
           if (!this.rotationDrag) return;
           event.preventDefault();
@@ -434,7 +441,7 @@ class MapView {
           const floorPoint = this.toFloor(point);
           touchStart = { floorPoint, hit: this.touchSeatAt(floorPoint) };
         }
-        if (!onGrip && this.regionSelecting) {
+        if (!onGrip && !onReview && this.regionSelecting) {
           event.preventDefault();
           const start = this.insideScreen(point);
           this.regionDrag = { start, end: start };
@@ -499,7 +506,7 @@ class MapView {
         const dragThreshold = event.pointerType === "touch" ? 10 : 5;
         if (Math.hypot(dx, dy) <= dragThreshold) return;
         this.moved = true;
-        this.partDrag = this.beginPartDrag(this.toFloor(this.downPoint), event.pointerType);
+        this.partDrag = frame.reviewMarker ? null : this.beginPartDrag(this.toFloor(this.downPoint), event.pointerType);
         if (this.partDrag) this.partDrag.move(this.toFloor(next));
         else this.pan(dx, dy);
       }
@@ -522,6 +529,8 @@ class MapView {
       }
       this.pointers.delete(event.pointerId);
       if (this.pointers.size > 0 || !valid) return;
+      const reviewMarker = frame?.reviewMarker;
+      const reviewPoint = frame?.reviewPoint;
       frame = null;
       this.canvas.classList.remove("is-panning");
       if (this.rotationDrag) {
@@ -550,6 +559,15 @@ class MapView {
       }
       if (event.type === "pointerup" && !this.moved) {
         const end = this.screenPoint(event);
+        if (reviewMarker) {
+          const { id } = reviewMarker.point;
+          if (reviewPoint.x === reviewMarker.point.x && reviewPoint.y === reviewMarker.point.y &&
+              Math.hypot(end.x - this.downPoint.x, end.y - this.downPoint.y) <= 10 &&
+              this.reviewMarkers.get(id) === reviewMarker && this.nearestReviewMarker(end, id) === reviewMarker) {
+            this.pickReviewMarker?.(id);
+          }
+          return;
+        }
         const point = this.toFloor(end);
         if (event.pointerType !== "touch") {
           this.pick(point, event.pointerType);
@@ -636,6 +654,53 @@ class MapView {
       this.markers.delete(id);
     }
     this.requestDraw();
+  }
+
+  setReviewMarkers(points, onPick, interactive = true) {
+    this.pickReviewMarker = onPick;
+    if (!points.length && !this.reviewMarkers.size) return;
+    this.reviewLayer.inert = !interactive;
+    const remaining = new Set(this.reviewMarkers.keys());
+    for (const point of points) {
+      remaining.delete(point.id);
+      let marker = this.reviewMarkers.get(point.id);
+      if (!marker) {
+        const node = document.createElement("button");
+        node.type = "button";
+        node.className = "review-marker";
+        node.dataset.reviewId = point.id;
+        node.hidden = true;
+        // Pointer gestures are completed on the captured canvas; assistive and keyboard clicks use the button.
+        node.addEventListener("click", event => {
+          if (!event.detail) this.pickReviewMarker?.(point.id);
+        });
+        this.reviewLayer.append(node);
+        marker = { node };
+        this.reviewMarkers.set(point.id, marker);
+      }
+      marker.point = point;
+      marker.node.setAttribute("aria-label", point.label);
+      marker.node.setAttribute("aria-pressed", String(Boolean(point.selected)));
+      marker.node.title = point.label;
+    }
+    for (const id of remaining) {
+      this.reviewMarkers.get(id).node.remove();
+      this.reviewMarkers.delete(id);
+    }
+    this.reviewLayer.hidden = !this.reviewMarkers.size;
+    this.requestDraw();
+  }
+
+  nearestReviewMarker(point, fallbackId) {
+    let nearest = this.reviewMarkers.get(fallbackId);
+    if (!nearest?.screen) return nearest;
+    let distance = Math.hypot(nearest.screen.x - point.x, nearest.screen.y - point.y);
+    for (const marker of this.reviewMarkers.values()) {
+      if (marker.node.hidden || !marker.screen) continue;
+      const next = Math.hypot(marker.screen.x - point.x, marker.screen.y - point.y);
+      if (next < distance) { nearest = marker; distance = next; }
+    }
+    return nearest;
   }
 
   drawSeatTargets() {
@@ -747,6 +812,11 @@ class MapView {
       if (marker === this.keyboardMarker) current = marker;
     }
     this.setKeyboardMarker(current ?? active ?? first);
+    if (!this.reviewMarkers?.size) return;
+    for (const marker of this.reviewMarkers.values()) {
+      marker.screen = projectMapPoint(projection, marker.point);
+      this.positionOnScreen(marker.node, marker.screen, width, height);
+    }
   }
 
   requestDraw() {

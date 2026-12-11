@@ -902,6 +902,7 @@ function renderPins() {
       previewSpotRemoval(spot ?? { x: seat.x, y: seat.y, zone: seat.zone, legacySeatId: seat.id });
     } else editSeat(seat, input);
   }, recentId, searching);
+  globalThis.seatReview?.sync();
 }
 
 function changeMode(mode, selectedSeat = null) {
@@ -1151,6 +1152,7 @@ function setBusy(value) {
   renderPhotoReview();
   renderSeatSync();
   renderEditorNavigation();
+  globalThis.seatReview?.sync();
 }
 
 function removableSpot(draft) {

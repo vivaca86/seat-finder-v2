@@ -9,7 +9,7 @@
   <link rel="icon" href="assets/seat-map.svg">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css?v=seat-search-hint-1">
+  <link rel="stylesheet" href="styles.css?v=seat-review-1">
   <script defer src="home-install.js?v=install-reminder-1"></script>
   <script defer src="workstations.js?v=seat-map-save-1"></script>
   <script defer src="desk-placement.js?v=seat-edit-flow-1"></script>
@@ -19,17 +19,19 @@
   <script defer src="seat-spots.js?v=touch-edit-2"></script>
   <script defer src="assets/floor-chairs.js"></script>
   <script defer src="assets/floor-worktops.js"></script>
-  <script defer src="map-view.js?v=edit-controls-2"></script>
+  <script defer src="map-view.js?v=seat-review-1"></script>
   <script defer src="desk-groups.js?v=seat-edit-flow-1"></script>
   <script defer src="layout-editor.js?v=edit-controls-2"></script>
-  <script defer src="seat-sync.js?v=edit-controls-2"></script>
+  <script defer src="seat-sync.js?v=seat-review-1"></script>
   <script defer src="activity-log.js?v=edit-controls-2"></script>
   <script defer src="floor-recovery.js?v=floor-recovery-1"></script>
   <script defer src="batch-entry.js?v=seat-focus-1"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
   <script defer src="seat-number-draft.js?v=seat-map-save-1"></script>
   <script defer src="seat-inspector.js?v=edit-controls-2"></script>
-  <script defer src="app.js?v=edit-controls-2"></script>
+  <script defer src="review-catalog.js?v=seat-review-1"></script>
+  <script defer src="seat-review.js?v=seat-review-1"></script>
+  <script defer src="app.js?v=seat-review-1"></script>
 </head>
 <body data-mode="find">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -116,6 +118,23 @@
           </div>
           <button type="button" id="sync-undo" aria-label="이 층의 마지막 변경 되돌리기" title="이 층의 마지막 변경 되돌리기" hidden disabled><svg class="app-icon" aria-hidden="true"><use href="#i-undo"></use></svg></button>
         </div>
+        <section id="seat-review-panel" aria-labelledby="seat-review-title" hidden>
+          <div class="review-heading">
+            <h2 id="seat-review-title">배치 검수</h2>
+            <button type="button" class="text-button" id="seat-review-close">검수 종료</button>
+          </div>
+          <p id="seat-review-count" role="status"></p>
+          <select id="seat-review-target" aria-label="검수할 위치 선택" hidden></select>
+          <div id="seat-review-detail" hidden>
+            <p id="seat-review-reason"></p>
+            <div class="review-actions">
+              <button type="button" class="button button-outline" id="seat-review-edit">좌석 수정</button>
+              <button type="button" class="button button-primary" id="seat-review-ack">이상 없음</button>
+            </div>
+          </div>
+          <p id="seat-review-message" role="status" hidden></p>
+          <button type="button" class="text-button" id="seat-review-retry" hidden>다시 연결</button>
+        </section>
         <div class="sheet-heading">
           <div class="seat-identity">
             <div class="seat-copy">
@@ -279,6 +298,7 @@
                 <button type="button" class="button button-outline map-action" id="start-spot">좌석 점 추가</button>
               </div>
               <button type="button" class="button button-outline map-action" id="sync-open" aria-haspopup="dialog" hidden>백업·복구</button>
+              <button type="button" class="button button-outline map-action" id="seat-review-open" aria-controls="seat-review-panel">배치 검수</button>
               <button type="button" class="button button-outline map-action" id="activity-open" aria-haspopup="dialog" aria-controls="activity-dialog">활동 로그</button>
               <details class="editor-other-objects">
                 <summary>기타 도면 요소</summary>
@@ -320,6 +340,7 @@
         </div>
         <span class="sr-only" id="marker-keyboard">방향키로 이웃 좌석을 탐색하고 Enter 또는 스페이스 키로 선택합니다.</span>
         <div class="marker-layer" id="marker-layer" role="group" aria-label="등록 좌석 위치" aria-describedby="marker-keyboard"></div>
+        <div class="review-marker-layer" hidden role="group" aria-label="검수할 좌석 위치"></div>
         <span class="map-rotation-handle" id="layout-rotate-handle" title="드래그해서 회전" aria-hidden="true" hidden>↻</span>
         <div class="map-crosshair" aria-hidden="true"></div>
         <div class="map-message" id="spot-message" role="status" hidden></div>

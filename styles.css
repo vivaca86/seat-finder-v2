@@ -246,7 +246,39 @@ body.is-picking-edge .map-stage canvas { cursor: crosshair; }
 @media (pointer: coarse) {
   #layout-edge-tools button, .layout-rotation-controls .button, .map-rotation-handle { min-height: 44px; min-width: 44px; }
 }
-.map-label-layer, .marker-layer { position: absolute; inset: 0; pointer-events: none; }
+.map-label-layer, .marker-layer, .review-marker-layer { position: absolute; inset: 0; pointer-events: none; }
+.review-marker-layer { z-index: 3; }
+.review-marker {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+}
+.review-marker::before {
+  content: "!";
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: #bf293b;
+  color: white;
+  box-shadow: 0 1px 3px #58172252;
+  font: 800 12px/1 system-ui, sans-serif;
+}
+.review-marker[aria-pressed="true"], .review-marker:focus-visible { z-index: 1; }
+.review-marker[aria-pressed="true"]::before { box-shadow: 0 0 0 2px #8e1828; }
+@media (pointer: coarse) { .review-marker { width: 44px; height: 44px; } }
 .map-rotation-handle {
   position: absolute;
   z-index: 4;
@@ -567,6 +599,24 @@ body[data-mode="find"]:not(.has-inspected-seat) .seat-location { margin: 0; }
 .placement-tool:active, #sync-undo:enabled:active { color: var(--accent-hover); background: #dbe3fa; }
 #layout-quick-add + #layout-selection:not([hidden]) { margin-top: 7px; }
 #editor-more { margin-top: 8px; }
+#seat-review-panel {
+  margin-block: 8px 12px; padding: 10px 12px 12px; border: 1px solid #ebcdd1;
+  border-radius: 12px; background: #fffafb;
+}
+.review-heading, .review-actions { display: flex; align-items: center; gap: 8px; }
+.review-heading { justify-content: space-between; }
+.review-heading h2 { margin: 0; font-size: 16px; color: #8e1828; }
+.review-heading .text-button { min-height: 40px; padding-inline: 6px; color: var(--muted); }
+#seat-review-count, #seat-review-message { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+#seat-review-target {
+  width: 100%; margin-top: 8px; min-height: 44px; padding: 6px 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: white; color: var(--ink); font: inherit; font-weight: 600;
+}
+#seat-review-reason { margin: 9px 0; color: var(--ink); font-size: 14px; line-height: 1.5; word-break: keep-all; }
+.review-actions > button { flex: 1; min-height: 44px; }
+#seat-review-message:not([hidden]) { margin-top: 8px; }
+.review-marker-layer[inert] .review-marker { pointer-events: none; }
+body:has(#seat-review-panel:not([hidden])) #editor-seat-guide { display: none; }
 #editor-more summary, #registered-panel > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 6px 2px; color: var(--muted); font-size: .85rem; font-weight: 650; cursor: pointer; }
 #editor-more summary::after, #registered-panel > summary::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid; border-bottom: 1.5px solid; transform: rotate(45deg); margin-left: auto; }
 #editor-more[open] > summary::after, #editor-more details[open] > summary::after, #registered-panel[open] > summary::after { transform: rotate(225deg); }

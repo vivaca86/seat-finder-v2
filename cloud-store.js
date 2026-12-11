@@ -146,6 +146,36 @@ export function watchFloorUndo(notify) {
   }, () => notify(new Map()));
 }
 
+const seatReview = collection(database, "sites", "seat-finder", "review-20261211");
+
+export function watchSeatReview(notify, onError) {
+  const session = editorAttempt;
+  if (!session?.verified) {
+    onError(new Error("Editor access required"));
+    return () => {};
+  }
+  return onSnapshot(seatReview, { includeMetadataChanges: true }, snapshot => {
+    if (editorAttempt !== session || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+    notify(new Set(snapshot.docs.map(entry => entry.id)));
+  }, error => {
+    if (editorAttempt === session) onError(error);
+  });
+}
+
+export async function acknowledgeSeatReview(id) {
+  const session = editorAttempt;
+  if (!session?.verified) throw new Error("Editor access required");
+  if (typeof id !== "string" || !/^f[25689]-(?:[ns][0-9]{1,3}|desk)$/.test(id)) throw new Error("Invalid review ID");
+  if (!navigator.onLine) throw new Error("Review confirmation requires a connection");
+  const ref = doc(seatReview, id);
+  await runTransaction(database, async transaction => {
+    if (editorAttempt !== session) throw new Error("Editor session ended");
+    const existing = await transaction.get(ref);
+    if (editorAttempt !== session) throw new Error("Editor session ended");
+    if (!existing.exists()) transaction.set(ref, { checkedAt: serverTimestamp() });
+  });
+}
+
 const activity = collection(database, "sites", "seat-finder", "activity");
 const activityId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const activitySeat = /^[2-9][NS][0-9]{1,46}$/;

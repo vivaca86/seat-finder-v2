@@ -38,11 +38,64 @@ function gestureMap() {
     const event = { target, pointerId: id, pointerType, isPrimary: id === 1, button: 0, clientX: x, clientY: y, preventDefault() {} };
     if (type === "pointerdown") {
       document.emit(type, event);
-      if (target === canvas || target === grip) stage.emit(type, event);
+      if (target === canvas || target === grip || view.reviewLayer?.contains(target)) stage.emit(type, event);
     } else canvas.emit(type, event);
   }
   return { view, canvas, stage, grip, rect, window, document, frames, send, calls };
 }
+
+test("review markers select only the nearest review item on tap and preserve pan, pinch and keyboard activation", () => {
+  const { view, canvas, document, send, calls } = gestureMap();
+  const children = new Set();
+  view.reviewLayer = { append: node => children.add(node), contains: node => children.has(node), hidden: true };
+  view.reviewMarkers = new Map();
+  view.markers = new Map();
+  document.createElement = () => Object.assign(surface(), {
+    dataset: {}, attributes: {}, style: {}, classList: { toggle() {} },
+    setAttribute(key, value) { this.attributes[key] = value; },
+    remove() { children.delete(this); }
+  });
+  const a = { id: "a", x: 40, y: 30, label: "8N40 확인", selected: true };
+  const b = { id: "b", x: 46, y: 30, label: "미등록 의자 확인" };
+  const pick = id => calls.push(id);
+  view.setReviewMarkers([a, b], pick);
+  const marker = view.reviewMarkers.get("b").node;
+  view.positionMarkers({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }, 390, 500);
+  assert.equal(view.reviewLayer.hidden, false);
+  assert.equal(marker.attributes["aria-label"], b.label);
+  assert.equal(view.reviewMarkers.get("a").node.attributes["aria-pressed"], "true");
+  for (const pointerType of ["touch", "mouse"]) {
+    send("pointerdown", marker, 40, 1, pointerType);
+    send("pointerup", canvas, 40, 1, pointerType);
+    marker.emit("click", { detail: 1 });
+    assert.deepEqual(calls.splice(0), ["a"]);
+    send("pointerdown", marker, 46, 1, pointerType);
+    send("pointermove", canvas, 75, 1, pointerType);
+    send("pointerup", canvas, 75, 1, pointerType);
+    assert.deepEqual(calls.splice(0), ["pan"]);
+  }
+  send("pointerdown", marker, 46);
+  send("pointerdown", canvas, 130, 2);
+  send("pointermove", canvas, 150, 2);
+  send("pointerup", canvas, 150, 2);
+  send("pointerup", canvas, 46);
+  assert.deepEqual(calls.splice(0), ["pinch"]);
+  marker.emit("click", { detail: 0 });
+  assert.deepEqual(calls.splice(0), ["b"]);
+  send("pointerdown", marker, 46);
+  view.setReviewMarkers([a, { ...b, x: 90 }], pick);
+  send("pointerup", canvas, 46);
+  assert.deepEqual(calls, []);
+  send("pointerdown", marker, 46);
+  view.setReviewMarkers([], null);
+  send("pointerup", canvas, 46);
+  assert.equal(view.reviewLayer.hidden, true);
+  assert.equal(children.size, 0);
+  assert.deepEqual(calls, []);
+  send("pointerdown", canvas, 46);
+  send("pointerup", canvas, 46);
+  assert.deepEqual(calls, ["pick"]);
+});
 
 test("worktop hover uses the latest mouse position and camera, clears over controls, and ignores pen, touch and dragging", () => {
   const { view, canvas, send, document, frames, rect } = gestureMap();

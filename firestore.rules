@@ -44,6 +44,22 @@ service cloud.firestore {
       allow delete: if owns(uid);
     }
 
+    match /sites/seat-finder/review-20261211/{issueId} {
+      function isReviewIssue() {
+        return issueId in [
+          'f2-n63', 'f2-n64', 'f2-n65', 'f2-n66', 'f2-n67', 'f2-n68', 'f2-n69', 'f2-n70',
+          'f2-n71', 'f2-n72', 'f2-n73', 'f2-n74', 'f2-n90', 'f2-n91', 'f2-n92', 'f2-n93', 'f2-n94',
+          'f2-s24', 'f2-s25', 'f2-s26', 'f5-desk', 'f6-n15', 'f6-n16', 'f6-n62', 'f6-s10', 'f6-s11',
+          'f8-n98', 'f9-s50', 'f9-s78'
+        ];
+      }
+      allow list: if canEditSite();
+      allow get: if canEditSite() && isReviewIssue();
+      allow create: if canEditSite() && isReviewIssue()
+        && request.resource.data.keys().hasOnly(['checkedAt'])
+        && request.resource.data.checkedAt == request.time;
+    }
+
     match /sites/seat-finder/activity/{eventId} {
       function validActivity() {
         let entry = request.resource.data;

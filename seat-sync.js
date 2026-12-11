@@ -353,6 +353,7 @@ function setSeatEditor(canEdit) {
   seatSync.canEdit = canEdit;
   if (!canEdit) {
     globalThis.seatActivity?.close();
+    globalThis.seatReview?.close();
     seatSync.store?.disableEditor();
     if (syncUI.dialog.open) syncUI.dialog.close();
     if (!state.busy && state.mode === "register") changeMode("find");
@@ -533,7 +534,7 @@ function bindEditorAccess() {
   });
 }
 
-const seatStoreUrl = "./cloud-store.js?v=edit-controls-2";
+const seatStoreUrl = "./cloud-store.js?v=seat-review-1";
 let seatStoreLoadFailed = false, seatStoreConnecting = false;
 let floorSubscription = null, seatRetryTimer = null, seatRetryDelay = 1000;
 

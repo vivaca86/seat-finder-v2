@@ -12,6 +12,26 @@ const { plans, MapView, floorViewMatrix, projectMapPoint, unprojectMapPoint, ele
 const near = (a, b) => assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-8,
   `${JSON.stringify(a)} differs from ${JSON.stringify(b)}`);
 
+test("review locations stay on the same chair and desk through floor orientation, zoom and pan", () => {
+  for (const plan of plans) {
+    const view = Object.create(MapView.prototype);
+    const points = [{ x: 308, y: 302 }, { x: 310, y: 327 }].map(p => plan.fromBoard(p));
+    const markers = points.map(point => ({ point, node: { style: {}, classList: { toggle() {} } } }));
+    Object.assign(view, { plan, canvas: { clientWidth: 390, clientHeight: 500 }, markers: new Map(),
+      reviewMarkers: new Map(markers.map((marker, index) => [index, marker])),
+      minZoom: 1, maxZoom: 12, zoomChange() {}, requestDraw() {} });
+    view.fit();
+    for (const adjust of [() => {}, () => view.zoomAt(2, { x: 195, y: 250 }), () => view.pan(-30, 22)]) {
+      adjust();
+      view.positionMarkers(view.screenProjection(), view.width, view.height);
+      for (const marker of markers) {
+        assert.equal(marker.node.hidden, false);
+        near(view.toFloor({ x: parseFloat(marker.node.style.left), y: parseFloat(marker.node.style.top) }), marker.point);
+      }
+    }
+  }
+});
+
 test("selecting a nearby seat only pans as needed without changing the floor or zoom", () => {
   const view = Object.create(MapView.prototype);
   Object.assign(view, { plan: plans[0], canvas: { clientWidth: 390, clientHeight: 500 },
