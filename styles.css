@@ -426,10 +426,20 @@ body[data-mode="register"] :is(#home-install, #home-install-reopen) { display: n
 #layout-quick-group:disabled { opacity: .55; }
 .guide-nav { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 11px; align-items: center; container-type: inline-size; }
 .guide-nav h2 { font-size: 22px; line-height: 1.2; letter-spacing: -.05em; }
+.guide-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#copy-seat-link {
+  display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 38px; padding: 0 8px;
+  border: 0; border-radius: 8px; background: #f1f4ff; color: #2847a8;
+  font: inherit; font-size: 13px; font-weight: 650; cursor: pointer;
+}
+#copy-seat-link:hover { background: #e6ecff; }
+#copy-seat-link .app-icon { width: 16px; height: 16px; }
+.seat-share-manual { grid-column: 1 / -1; display: grid; gap: 4px; min-width: 0; font-size: 13px; }
+.seat-share-manual input { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: white; color: var(--ink); font-size: 16px; }
 .floor-picker, .search-wrap { display: contents; }
 body[data-mode="find"] { --sidebar-width: clamp(310px, 24vw, 337px); }
 body[data-mode="find"] .guide-nav { grid-template-columns: auto minmax(0,1fr); column-gap: 8px; }
-body[data-mode="find"] .guide-nav h2 { grid-column: 1 / -1; }
+body[data-mode="find"] .guide-heading { grid-column: 1 / -1; }
 .guide-nav .toolbar-search { grid-area: 2 / 2; display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 8px; min-width: 0; }
 .search-wrap > :is(.field-message, .find-panel) { grid-column: 1 / -1; min-width: 0; margin-top: 0; }
 .guide-nav .floor-toggle {
@@ -447,6 +457,7 @@ body[data-mode="find"] .guide-nav h2 { grid-column: 1 / -1; }
 #search-zone { padding-inline-start: 8px; }
 #search-zone-toggle { display: none; padding: 0; touch-action: manipulation; }
 @media (max-width: 760px), (hover: none) and (pointer: coarse) {
+  #copy-seat-link { min-height: 44px; }
   #search-zone { display: none; }
   #search-zone-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 3px; }
   #search-zone-toggle::after { content: "⇄"; font-size: .75em; line-height: 1; }

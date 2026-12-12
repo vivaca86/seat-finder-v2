@@ -1,1 +1,5 @@
 assets/floor-4.jpg
+share/public/
+share/.firebase/
+share/firebase-debug*.log
+/firebase-debug*.log

@@ -110,6 +110,7 @@ function batchTaskLabel(batch) {
 function renderSeatInspector() {
   const finding = state.mode === "find";
   const { selected, seat } = inspectorSelection();
+  seatShare.setSeat(finding && seat?.id === state.selectedId ? seat : null, seatSync.records.get(state.floor)?.revision);
   const area = legacyArea(seat?.areaId);
   const editing = state.layoutEdit;
   const zone = seat?.zone ?? state.draft?.zone;
@@ -224,6 +225,7 @@ function completeEditorEntry(target) {
 }
 
 function bindSeatInspector() {
+  keepInputFocusOnPress(document.getElementById("copy-seat-link"), ui.search);
   document.addEventListener("home-install-recoverychange", showSheetSecondary);
   inspector.nearby.addEventListener("click", event => {
     const id = event.target.closest("button")?.dataset.seatId;

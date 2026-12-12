@@ -1,0 +1,25 @@
+{
+  "hosting": {
+    "site": "seat-location-map",
+    "public": "public",
+    "cleanUrls": true,
+    "rewrites": [
+      { "source": "/s/:seat", "destination": "/live/seat.html" }
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          { "key": "X-Robots-Tag", "value": "noindex, noarchive" },
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "Referrer-Policy", "value": "no-referrer" },
+          { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
+        ]
+      },
+      {
+        "source": "/@(maps|assets)/**",
+        "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+      }
+    ]
+  }
+}

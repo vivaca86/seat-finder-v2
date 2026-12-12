@@ -9,7 +9,7 @@
   <link rel="icon" href="assets/seat-map.svg">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css?v=seat-review-1">
+  <link rel="stylesheet" href="styles.css?v=seat-link-1">
   <script defer src="home-install.js?v=install-reminder-1"></script>
   <script defer src="workstations.js?v=seat-map-save-1"></script>
   <script defer src="desk-placement.js?v=seat-edit-flow-1"></script>
@@ -28,7 +28,9 @@
   <script defer src="batch-entry.js?v=seat-focus-1"></script>
   <script defer src="photo-review.js?v=ux-review-1"></script>
   <script defer src="seat-number-draft.js?v=seat-map-save-1"></script>
-  <script defer src="seat-inspector.js?v=edit-controls-2"></script>
+  <script defer src="seat-share-path.js?v=seat-link-1"></script>
+  <script defer src="seat-share.js?v=seat-link-1"></script>
+  <script defer src="seat-inspector.js?v=seat-link-1"></script>
   <script defer src="review-catalog.js?v=seat-review-1"></script>
   <script defer src="seat-review.js?v=seat-review-1"></script>
   <script defer src="app.js?v=seat-review-1"></script>
@@ -39,6 +41,7 @@
       <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
       <symbol id="i-pin" viewBox="0 0 24 24"><path d="M18.7 9.5c0 5.4-6.7 11-6.7 11s-6.7-5.6-6.7-11a6.7 6.7 0 1 1 13.4 0Z"/><circle cx="12" cy="9.5" r="2.3"/></symbol>
       <symbol id="i-expand" viewBox="0 0 24 24"><path d="M13 4h7v7m-1-6-8 8M5 8v11h11"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="m10 13.5 4-4M8.9 15.1a4 4 0 0 1 0-5.7L13.1 5a4 4 0 0 1 5.7 5.7l-1.5 1.5M15.1 8.9a4 4 0 0 1 0 5.7L10.9 19a4 4 0 0 1-5.7-5.7l1.5-1.5"/></symbol>
       <symbol id="i-turn" viewBox="0 0 24 24"><path d="M19.5 10.5a7.3 7.3 0 1 0-.6 5.4M20 4.7v6.2h-6.2"/></symbol>
       <symbol id="i-snap" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 14h7v7h-7zM14 3h7v7m-7-1 6-6"/></symbol>
       <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></symbol>
@@ -80,7 +83,10 @@
       <button type="button" class="sheet-grip" id="app-sheet-grip" aria-label="좌석 목록 펼치기" aria-controls="app-secondary" aria-expanded="false"><span></span></button>
       <div class="sheet-scroll">
         <section class="guide-nav" aria-labelledby="guide-title">
-          <h2 id="guide-title">층별 안내</h2>
+          <div class="guide-heading">
+            <h2 id="guide-title">층별 안내</h2>
+            <button type="button" id="copy-seat-link" hidden><svg class="app-icon" aria-hidden="true"><use href="#i-link"></use></svg><span>위치 링크 복사</span></button>
+          </div>
           <div class="floor-picker" id="floor-picker">
             <button type="button" class="button button-outline map-action floor-toggle" id="floor-toggle" aria-expanded="false" aria-controls="floor-list"><svg class="app-icon" aria-hidden="true"><use href="#i-floor"></use></svg><span data-floor-label>6층</span><svg class="app-icon chevron" aria-hidden="true"><use href="#i-down"></use></svg></button>
             <ul class="floor-list" id="floor-list" aria-label="층 목록" hidden></ul>
@@ -110,6 +116,11 @@
               <div class="search-result" id="search-result" aria-live="polite"></div>
             </div>
           </div>
+          <div class="seat-share-manual" id="seat-share-manual" hidden>
+            <label for="seat-share-address">아래 링크를 직접 복사해 주세요.</label>
+            <input id="seat-share-address" type="text" readonly spellcheck="false" dir="ltr">
+          </div>
+          <span class="sr-only" id="seat-share-status" role="status"></span>
         </section>
         <div id="editor-workspace-bar">
           <div id="editor-workspace-nav" role="group" aria-label="편집 모드" hidden>
