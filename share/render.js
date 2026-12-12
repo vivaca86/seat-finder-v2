@@ -1,38 +1,7 @@
-// Both published snapshots and on-demand images use the same floor and roster renderer.
+// Published previews and maps for newly shared seats use this same projection.
 const shareCanvas = document.getElementById("share-map") ?? document.createElement("canvas");
-shareCanvas.width = shareCanvas.height = 1200;
-const detailBox = { x: 32, y: 318, width: 1136, height: 850 };
-const overviewBox = { x: 901, y: 18, width: 262, height: 262 };
+shareCanvas.width = shareCanvas.height = 1600;
 let shareFloor;
-
-function boardProjection(plan, rect, point, pixels) {
-  const aspect = plan.horizontalScale * plan.frame.width / plan.frame.height;
-  const sideways = plan.viewTurns % 2 === 1;
-  const halfX = (sideways ? rect.height : rect.width) / (2 * pixels * aspect);
-  const halfY = (sideways ? rect.width : rect.height) / (2 * pixels);
-  // Near an outside wall, include more of the floor in the image.
-  const center = (value, half) => half >= boardSize / 2 ? boardSize / 2 :
-    Math.max(half - 8, Math.min(boardSize + 8 - half, value));
-  const x = center(point.x, halfX), y = center(point.y, halfY);
-  return {
-    matrix: floorViewMatrix(plan.viewTurns, pixels * aspect, pixels, { x, y }, {
-      x: rect.x + rect.width / 2, y: rect.y + rect.height / 2
-    }),
-    viewport: { left: x - halfX, right: x + halfX, top: y - halfY, bottom: y + halfY }
-  };
-}
-
-function drawSharePlan(ctx, floor, matrix, options, area) {
-  const { plan, points, parts } = floor;
-  ctx.save();
-  ctx.setTransform(matrix);
-  // plan.draw takes reference-image coordinates; floor furniture lives in board coordinates.
-  ctx.scale(boardSize / plan.frame.width, boardSize / plan.frame.height);
-  ctx.translate(-plan.frame.x, -plan.frame.y);
-  plan.draw(ctx, points, parts, [], [], options);
-  if (area) plan.drawLandmarkArea(ctx, area);
-  ctx.restore();
-}
 
 function prepareShareFloor(number, layout = {}) {
   number = String(number);
@@ -42,102 +11,97 @@ function prepareShareFloor(number, layout = {}) {
   const points = spots.filter(spot => !removed.has(spot.id)).concat(layout.customSpots ?? []);
   const byId = new Map(points.map(spot => [spot.id, spot]));
   const parts = layout.objects ? (plan.upgradeWorktops?.(layout.objects) ?? layout.objects) : plan.objects;
+  const desks = new Map(parts.filter(part => part.kind === "desk" && part.spotId).map(part => [part.spotId, part]));
+
+  const aspect = plan.horizontalScale * plan.frame.width / plan.frame.height;
+  const pixels = shareCanvas.width / (boardSize * Math.max(1, aspect));
+  const center = { x: boardSize / 2, y: boardSize / 2 };
+  const matrix = floorViewMatrix(plan.viewTurns, pixels * aspect, pixels, center,
+    { x: shareCanvas.width / 2, y: shareCanvas.height / 2 });
+  const project = point => projectMapPoint(matrix, point);
   const seats = new Map();
   for (const seat of layout.seats ?? []) {
     const area = seat.areaId && plan.landmarkAreas?.find(item => item.id === seat.areaId);
     const spot = seat.areaId ? null : (seat.spotId ? byId.get(seat.spotId) : nearestSeatSpot(points, seat, 21));
-    if ((seat.spotId && !spot) || (seat.areaId && !area)) throw Error("Missing map location for " + seat.code);
+    if ((seat.spotId && !spot && !area) || (seat.areaId && !area)) throw Error("Missing map location for " + seat.code);
     const point = area ? { x: area.bounds.x + area.bounds.width / 2, y: area.bounds.y + area.bounds.height / 2 } : spot ?? seat;
     if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) throw Error("Invalid share point for " + seat.code);
     const key = SeatSharePath.key(seat.code);
     if (seats.has(key)) throw Error("Duplicate share code " + key);
-    seats.set(key, { seat, area, spot, board: plan.toBoard(point) });
+    const anchor = project(plan.toBoard(point));
+    const desk = desks.get(spot?.id);
+    const outline = desk ? deskGeometry(desk).outline.map(project) : [];
+    const top = Math.min(anchor.y - 11, ...outline.map(p => p.y));
+    const bottom = Math.max(anchor.y + 11, ...outline.map(p => p.y));
+    seats.set(key, { seat, area, spot, anchor, top, bottom });
   }
-  const overview = document.createElement("canvas");
-  overview.width = overviewBox.width;
-  overview.height = overviewBox.height;
-  const aspect = plan.horizontalScale * plan.frame.width / plan.frame.height;
-  const pixels = (overview.width - 8) / (boardSize * Math.max(1, aspect));
-  const middle = { x: boardSize / 2, y: boardSize / 2 };
-  const { matrix } = boardProjection(plan, { ...overviewBox, x: 0, y: 0 }, middle, pixels);
-  shareFloor = { number, plan, parts, points, seats, overview, overviewMatrix: matrix };
-  // At this scale the label would cover several rooms. Use a single orientation caption below the map.
-  const plainParts = parts.map(part => part.label ? { ...part, label: undefined } : part);
-  drawSharePlan(overview.getContext("2d"), { ...shareFloor, parts: plainParts }, matrix, { boardScale: pixels });
+  const chairLocations = points.map(spot => project(plan.toBoard(spot)));
+  shareFloor = { plan, parts, points, seats, matrix, pixels, chairLocations };
   return [...seats.keys()];
 }
 
-function paintOverview(ctx, board, viewport) {
-  const { overview, overviewMatrix } = shareFloor;
-  ctx.save();
-  ctx.translate(overviewBox.x, overviewBox.y);
-  ctx.drawImage(overview, 0, 0);
-  const p1 = projectMapPoint(overviewMatrix, { x: Math.max(boardInset, viewport.left), y: Math.max(boardInset, viewport.top) });
-  const p2 = projectMapPoint(overviewMatrix, {
-    x: Math.min(boardSize - boardInset, viewport.right), y: Math.min(boardSize - boardInset, viewport.bottom)
-  });
-  ctx.fillStyle = "rgba(40, 78, 232, .10)";
-  ctx.strokeStyle = "#8199f3";
-  ctx.lineWidth = 2;
-  ctx.fillRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
-  ctx.strokeRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y);
-  const pin = projectMapPoint(overviewMatrix, board);
-  ctx.beginPath();
-  ctx.arc(pin.x, pin.y, 9, 0, Math.PI * 2);
-  ctx.fillStyle = planInk.edit;
-  ctx.fill();
+function drawSeatLabel(ctx, { seat, anchor, top, bottom }) {
+  const height = 70, gap = 8, inset = 6;
+  ctx.font = '700 48px "Segoe UI", "Malgun Gothic", sans-serif';
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  const width = Math.min(shareCanvas.width / 2, Math.ceil(ctx.measureText(seat.code).width) + 28);
+  const x = Math.max(inset, Math.min(shareCanvas.width - inset - width, anchor.x - width / 2));
+  // Place the number outside the selected desk, on the side with fewer nearby chairs.
+  const positions = [top - gap - height, bottom + gap];
+  const cost = y => {
+    if (y < inset || y + height > shareCanvas.height - inset) return Infinity;
+    const covered = shareFloor.chairLocations.filter(p => p.x >= x - 6 && p.x <= x + width + 6 &&
+      p.y >= y - 6 && p.y <= y + height + 6).length;
+    return covered * height + Math.abs(anchor.y - (y + height / 2));
+  };
+  const y = cost(positions[0]) <= cost(positions[1]) ? positions[0] : positions[1];
+  const above = y < anchor.y;
+  const tip = above ? y + height : y;
+  const stemX = Math.max(x + 15, Math.min(x + width - 15, anchor.x));
+
+  ctx.fillStyle = "#2346cb";
   ctx.strokeStyle = "#fff";
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 4;
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(stemX - 9, tip);
+  ctx.lineTo(anchor.x, anchor.y + (above ? -11 : 11));
+  ctx.lineTo(stemX + 9, tip);
+  ctx.closePath();
   ctx.stroke();
-  ctx.restore();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, 14);
+  ctx.stroke();
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.fillText(seat.code, x + width / 2, y + height / 2, width - 22);
 }
 
 function renderShareSeat(code) {
   const selection = shareFloor?.seats.get(code);
   if (!selection) throw Error("Unknown share code " + code);
-  const { seat, spot, area, board } = selection;
-  const { plan } = shareFloor;
+  const { plan, parts, points, matrix, pixels } = shareFloor;
+  const { spot, area, anchor } = selection;
   const ctx = shareCanvas.getContext("2d");
   ctx.resetTransform();
-  ctx.fillStyle = "#fff";
-  ctx.fillRect(0, 0, shareCanvas.width, shareCanvas.height);
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-  const family = '"Segoe UI", "Malgun Gothic", sans-serif';
-  ctx.fillStyle = planInk.text;
-  ctx.font = "600 40px " + family;
-  ctx.fillText(shareFloor.number + "층 · " + seat.zone.slice(shareFloor.number.length) + "구역", 49, 106);
-  ctx.fillStyle = "#172137";
-  ctx.font = "700 122px " + family;
-  ctx.fillText(seat.code, 42, 236, 810);
-
-  const pixels = 5;
-  const { matrix, viewport } = boardProjection(plan, detailBox, board, pixels);
-  paintOverview(ctx, board, viewport);
-  ctx.textAlign = "center";
-  ctx.fillStyle = planInk.text;
-  ctx.font = "600 24px " + family;
-  ctx.fillText("↓ 엘리베이터 홀", overviewBox.x + overviewBox.width / 2, 299);
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(detailBox.x, detailBox.y, detailBox.width, detailBox.height, 18);
-  ctx.clip();
   ctx.fillStyle = planInk.outside;
-  ctx.fillRect(detailBox.x, detailBox.y, detailBox.width, detailBox.height);
-  drawSharePlan(ctx, shareFloor, matrix, { boardScale: pixels / 2, activeSpotId: spot?.id, viewport }, area);
+  ctx.fillRect(0, 0, shareCanvas.width, shareCanvas.height);
+  ctx.save();
+  ctx.setTransform(matrix);
+  ctx.scale(boardSize / plan.frame.width, boardSize / plan.frame.height);
+  ctx.translate(-plan.frame.x, -plan.frame.y);
+  // Floor labels are laid out for a phone-width first view, then rasterized at full resolution.
+  plan.draw(ctx, points, parts, [], [], { boardScale: pixels * 390 / shareCanvas.width, activeSpotId: spot?.id });
+  if (area) plan.drawLandmarkArea(ctx, area);
+  ctx.restore();
   if (!area && !spot) {
-    // A legacy pin that has no chair attachment still refers to this exact saved coordinate.
-    const pin = projectMapPoint(matrix, board);
     ctx.beginPath();
-    ctx.arc(pin.x, pin.y, 12, 0, Math.PI * 2);
+    ctx.arc(anchor.x, anchor.y, 10, 0, Math.PI * 2);
     ctx.fillStyle = planInk.edit;
     ctx.fill();
   }
-  ctx.restore();
-  ctx.strokeStyle = "#d6ddea";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(detailBox.x, detailBox.y, detailBox.width, detailBox.height, 18);
-  ctx.stroke();
+  drawSeatLabel(ctx, selection);
   return shareCanvas;
 }

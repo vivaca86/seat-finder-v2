@@ -15,8 +15,8 @@ main {
 }
 img {
   display: block;
-  width: min(100vw, 100vh, 1200px);
-  width: var(--map-size, min(100vw, 100dvh, 1200px));
+  width: calc(min(100vw, 100vh) * var(--map-zoom, 1));
+  width: calc(min(100vw, 100dvh) * var(--map-zoom, 1));
   height: auto;
   -webkit-user-select: none;
   user-select: none;

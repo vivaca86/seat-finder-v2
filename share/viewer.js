@@ -11,8 +11,7 @@ function zoomAt(next, x, y) {
   const fractionX = (x - before.left) / before.width;
   const fractionY = (y - before.top) / before.height;
   scale = next;
-  if (scale === 1) mapImage.style.removeProperty("--map-size");
-  else mapImage.style.setProperty("--map-size", scale * Math.min(innerWidth, innerHeight, 1200) + "px");
+  mapImage.style.setProperty("--map-zoom", scale);
   mapImage.classList.toggle("enlarged", scale > 1);
   const after = mapImage.getBoundingClientRect();
   window.scrollBy(after.left + fractionX * after.width - x, after.top + fractionY * after.height - y);

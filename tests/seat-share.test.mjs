@@ -40,11 +40,11 @@ test("copy uses the selected saved number and retains leading zeros", async () =
   share.setSeat({ code: "8N007" });
   assert.equal(button.hidden, false);
   await button.click();
-  assert.deepEqual(writes, ["https://seat-location-map.web.app/s/8N007"]);
+  assert.deepEqual(writes, ["https://seat-location-map.web.app/s/8N007?view=full"]);
   assert.match(status.textContent, /8N007.*복사했습니다/);
   share.setSeat({ code: "8N007" }, 12);
   await button.click();
-  assert.equal(writes.at(-1), "https://seat-location-map.web.app/s/8N007?v=12");
+  assert.equal(writes.at(-1), "https://seat-location-map.web.app/s/8N007?view=full&v=12");
   share.setSeat(null);
   assert.equal(button.hidden, true);
   assert.equal(status.textContent, "");
@@ -73,7 +73,7 @@ test("blocked clipboard exposes the exact link for manual copying and clears it 
   const { share, button, status, element } = fixture();
   share.setSeat({ code: "5N61" }, 20);
   await button.click();
-  assert.equal(element("seat-share-address").value, "https://seat-location-map.web.app/s/5N61?v=20");
+  assert.equal(element("seat-share-address").value, "https://seat-location-map.web.app/s/5N61?view=full&v=20");
   assert.equal(element("seat-share-address").selected, true);
   assert.equal(element("seat-share-manual").hidden, false);
   assert.doesNotMatch(status.textContent, /복사했습니다/);

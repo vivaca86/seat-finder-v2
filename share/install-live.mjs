@@ -26,6 +26,6 @@ export async function installLiveFallback(output, { css, js }) {
 <meta name="robots" content="noindex, noarchive"><title>좌석 위치</title>
 <link rel="stylesheet" href="${css}"><script src="${js}" defer></script>
 <script src="/live/map.js" defer></script></head><body>
-<main aria-busy="true"><img hidden style="display:none" width="1200" height="1200" alt="좌석 위치" draggable="false">
+<main aria-busy="true"><img hidden style="display:none" alt="좌석 위치" draggable="false">
 <p role="status">좌석 지도를 불러오는 중입니다.</p></main></body></html>\n`);
 }

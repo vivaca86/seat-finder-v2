@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { readFile, writeFile, readdir, mkdir, mkdtemp, rmdir, rename, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import "../seat-share-path.js";
 
 const shareDir = path.dirname(fileURLToPath(import.meta.url));
@@ -13,6 +14,7 @@ const repo = path.dirname(shareDir);
 const floorIds = ["2", "3", "4", "5", "6", "7", "8", "9"];
 const liveUrl = "https://firestore.googleapis.com/v1/projects/vivaca-seat-finder-v2/databases/(default)/documents/sites/seat-finder/floors";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+const run = promisify(execFile);
 
 export function readFloors(records) {
   const floors = new Map();
@@ -80,10 +82,10 @@ const escape = value => String(value).replace(/[&<>"']/g, char => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 })[char]);
 
-export function shareHtml({ origin, code, image, css, js, revision }) {
+export function shareHtml({ origin, code, image, width, height, css, js, revision }) {
   const title = escape(code) + " 좌석 위치";
   const alt = escape(code) + " 좌석이 표시된 " + escape(code[0]) + "층 전체 지도";
-  const canonical = escape(origin + SeatSharePath.path(code));
+  const canonical = escape(SeatSharePath.url(origin, code, revision));
   const source = escape(origin + image);
   return `<!doctype html>
 <html lang="ko"><head>
@@ -95,9 +97,9 @@ export function shareHtml({ origin, code, image, css, js, revision }) {
 <meta property="og:title" content="${title}"><meta property="og:url" content="${canonical}">
 <meta property="og:description" content="${alt}">
 <meta property="og:image" content="${source}"><meta property="og:image:type" content="image/png">
-<meta property="og:image:width" content="1200"><meta property="og:image:height" content="1200"><meta property="og:image:alt" content="${alt}">
+<meta property="og:image:width" content="${width}"><meta property="og:image:height" content="${height}"><meta property="og:image:alt" content="${alt}">
 <link rel="stylesheet" href="${escape(css)}"><script defer src="${escape(js)}"></script><script defer src="/live/map.js"></script>
-</head><body><main><img src="${escape(image)}" width="1200" height="1200" alt="${alt}" draggable="false"></main></body></html>
+</head><body><main><img src="${escape(image)}" width="${width}" height="${height}" alt="${alt}" draggable="false"></main></body></html>
 `;
 }
 
@@ -154,17 +156,27 @@ async function renderBatch({ chromium, url, floor, batch, origin, css, js, outpu
     if (rendered.length !== floor.keys.length || floor.keys.some(key => !roster.has(key))) {
       throw new Error(`${floor.floor}층 지도와 원본 좌석 목록이 다릅니다.`);
     }
+    const pending = [];
     for (const code of batch) {
       const base64 = await withDeadline(page.evaluate(async code => {
         const canvas = await window.renderShareSeat(code);
-        if (canvas.width !== 1200 || canvas.height !== 1200) throw new Error("공유 지도 크기가 다릅니다.");
         return canvas.toDataURL("image/png").split(",")[1];
       }, code));
-      const bitmap = Buffer.from(base64, "base64");
+      const source = path.join(output, "maps", SeatSharePath.path(code).slice(3) + ".tmp");
+      await writeFile(source, Buffer.from(base64, "base64"), { flag: "wx" });
+      pending.push({ code, source });
+    }
+    const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
+    await run(python, [path.join(shareDir, "pack-png.py"), ...pending.map(item => item.source)]);
+    for (const { code, source } of pending) {
+      const bitmap = await readFile(source);
       const image = "/maps/" + hash(bitmap) + ".png";
-      const html = shareHtml({ origin, code, image, css, js, revision: floor.revision });
+      // Read dimensions from the final PNG's IHDR so the preview and HTML match its actual pixels.
+      const width = bitmap.readUInt32BE(16);
+      const height = bitmap.readUInt32BE(20);
+      const html = shareHtml({ origin, code, image, width, height, css, js, revision: floor.revision });
       await Promise.all([
-        writeFile(path.join(output, image), bitmap),
+        rename(source, path.join(output, image)),
         writeFile(path.join(output, SeatSharePath.path(code) + ".html"), html, { flag: "wx" })
       ]);
     }

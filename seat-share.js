@@ -22,9 +22,7 @@ const seatShare = (() => {
     selectedUrl = "";
     if (code) {
       try {
-        const link = new URL(SeatSharePath.path(code), shareOrigin);
-        if (floorVersion !== null) link.searchParams.set("v", floorVersion);
-        selectedUrl = link.href;
+        selectedUrl = SeatSharePath.url(shareOrigin, code, floorVersion);
       } catch {
         // Older imported registrations can lack a routable floor or zone prefix.
       }

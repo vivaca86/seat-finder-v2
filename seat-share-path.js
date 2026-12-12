@@ -11,5 +11,12 @@ globalThis.SeatSharePath = Object.freeze({
     const bytes = new TextEncoder().encode(key);
     const escaped = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     return "/s/~" + escaped;
+  },
+  url(origin, code, floorRevision) {
+    const url = new URL(this.path(code), origin);
+    // Distinguish full-floor previews from the previous cropped cards in messaging apps.
+    url.searchParams.set("view", "full");
+    if (Number.isSafeInteger(floorRevision) && floorRevision > 0) url.searchParams.set("v", floorRevision);
+    return url.href;
   }
 });

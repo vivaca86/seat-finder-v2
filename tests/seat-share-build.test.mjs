@@ -39,10 +39,15 @@ test("incomplete or ambiguous floor data cannot become a share release", () => {
 test("Kakao HTML declares the same standalone bitmap as its only displayed image", () => {
   const origin = checkOrigin("https://seat.example/");
   const image = "/maps/a.png";
-  const html = shareHtml({ origin, code: '5N2"<A>', image, css: "/assets/v.css", js: "/assets/v.js", revision: 151 });
+  const html = shareHtml({ origin, code: '5N2"<A>', image, width: 1600, height: 1600, css: "/assets/v.css", js: "/assets/v.js", revision: 151 });
   assert.match(html, /<meta property="og:image" content="https:\/\/seat.example\/maps\/a.png">/);
   assert.match(html, /<img src="\/maps\/a.png"/);
   assert.match(html, /<meta name="seat-map-revision" content="151">/);
+  assert.match(html, /<meta property="og:image:width" content="1600">/);
+  assert.match(html, /<img [^>]*width="1600" height="1600"/);
+  const sharedUrl = SeatSharePath.url(origin, '5N2"<A>', 151).replaceAll("&", "&amp;");
+  assert.ok(html.includes(`<link rel="canonical" href="${sharedUrl}">`));
+  assert.ok(html.includes(`<meta property="og:url" content="${sharedUrl}">`));
   assert.match(html, /<title>5N2&quot;&lt;A&gt; 좌석 위치<\/title>/);
   assert.equal(html.match(/<img\s/g).length, 1);
   assert.doesNotMatch(html, /user-scalable=no|maximum-scale=1/);
