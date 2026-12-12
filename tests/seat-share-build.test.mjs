@@ -36,20 +36,20 @@ test("incomplete or ambiguous floor data cannot become a share release", () => {
   assert.deepEqual(floor.raw.seats[0], { code: "2N01", x: 5, y: 8 });
 });
 
-test("Kakao HTML declares the same standalone bitmap as its only displayed image", () => {
+test("the share preview has a seat title and links to the original full-size bitmap", () => {
   const origin = checkOrigin("https://seat.example/");
   const image = "/maps/a.png";
   const html = shareHtml({ origin, code: '5N2"<A>', image, width: 1600, height: 1600, css: "/assets/v.css", js: "/assets/v.js", revision: 151 });
-  assert.match(html, /<meta property="og:image" content="https:\/\/seat.example\/maps\/a.png">/);
-  assert.match(html, /<img src="\/maps\/a.png"/);
+  assert.doesNotMatch(html, /og:(?:image|description)|<img\b/);
+  const title = "5N2&quot;&lt;A&gt; 좌석 위치보기";
+  assert.ok(html.includes(`<meta property="og:title" content="${title}">`));
+  assert.ok(html.includes(`<title>${title}</title>`));
+  assert.ok(html.includes(`<a id="map-file" href="${image}" data-width="1600" data-height="1600" data-alt="5N2&quot;&lt;A&gt; 좌석이 표시된 5층 전체 지도">${title}</a>`));
   assert.match(html, /<meta name="seat-map-revision" content="151">/);
-  assert.match(html, /<meta property="og:image:width" content="1600">/);
-  assert.match(html, /<img [^>]*width="1600" height="1600"/);
   const sharedUrl = SeatSharePath.url(origin, '5N2"<A>', 151).replaceAll("&", "&amp;");
   assert.ok(html.includes(`<link rel="canonical" href="${sharedUrl}">`));
   assert.ok(html.includes(`<meta property="og:url" content="${sharedUrl}">`));
-  assert.match(html, /<title>5N2&quot;&lt;A&gt; 좌석 위치<\/title>/);
-  assert.equal(html.match(/<img\s/g).length, 1);
+  assert.ok(html.indexOf('src="/assets/v.js"') < html.indexOf('src="/live/map.js"'));
   assert.doesNotMatch(html, /user-scalable=no|maximum-scale=1/);
   assert.throws(() => checkOrigin("https://seat.example/editor"), /원점/);
   assert.throws(() => checkOrigin("http://seat.example"), /원점/);

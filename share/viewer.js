@@ -1,6 +1,16 @@
 "use strict";
 
-const mapImage = document.querySelector("img");
+// Plain HTML keeps the bitmap available as a link without offering it as a chat thumbnail.
+const mapFile = document.getElementById("map-file");
+const mapImage = mapFile
+  ? new Image(Number(mapFile.dataset.width), Number(mapFile.dataset.height))
+  : document.querySelector("main img");
+if (mapFile) {
+  mapImage.alt = mapFile.dataset.alt;
+  mapImage.draggable = false;
+  mapImage.src = mapFile.href;
+  mapFile.replaceWith(mapImage);
+}
 let scale = 1;
 let drag;
 

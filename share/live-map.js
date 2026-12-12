@@ -2,7 +2,9 @@
 
 (async () => {
   const revisionTag = document.querySelector('meta[name="seat-map-revision"]');
-  const sharedRevision = Number(new URLSearchParams(location.search).get("v"));
+  const params = new URLSearchParams(location.search);
+  // Previously shared links use v for the same floor revision.
+  const sharedRevision = Number(params.get("r") ?? params.get("v"));
   if (revisionTag && !(sharedRevision > Number(revisionTag.content))) return;
 
   const main = document.querySelector("main");
@@ -55,7 +57,7 @@
     image.src = URL.createObjectURL(bitmap);
     await image.decode();
     image.alt = code + " 좌석 위치";
-    document.title = image.alt;
+    document.title = code + " 좌석 위치보기";
     image.hidden = false;
     image.style.removeProperty("display");
     message.remove();

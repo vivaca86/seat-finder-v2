@@ -14,9 +14,7 @@ globalThis.SeatSharePath = Object.freeze({
   },
   url(origin, code, floorRevision) {
     const url = new URL(this.path(code), origin);
-    // Distinguish full-floor previews from the previous cropped cards in messaging apps.
-    url.searchParams.set("view", "full");
-    if (Number.isSafeInteger(floorRevision) && floorRevision > 0) url.searchParams.set("v", floorRevision);
+    url.searchParams.set("r", Number.isSafeInteger(floorRevision) && floorRevision > 0 ? floorRevision : 0);
     return url.href;
   }
 });

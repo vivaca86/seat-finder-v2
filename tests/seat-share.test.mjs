@@ -40,11 +40,11 @@ test("copy uses the selected saved number and retains leading zeros", async () =
   share.setSeat({ code: "8N007" });
   assert.equal(button.hidden, false);
   await button.click();
-  assert.deepEqual(writes, ["https://seat-location-map.web.app/s/8N007?view=full"]);
+  assert.deepEqual(writes, ["https://seat-location-map.web.app/s/8N007?r=0"]);
   assert.match(status.textContent, /8N007.*복사했습니다/);
   share.setSeat({ code: "8N007" }, 12);
   await button.click();
-  assert.equal(writes.at(-1), "https://seat-location-map.web.app/s/8N007?view=full&v=12");
+  assert.equal(writes.at(-1), "https://seat-location-map.web.app/s/8N007?r=12");
   share.setSeat(null);
   assert.equal(button.hidden, true);
   assert.equal(status.textContent, "");
@@ -73,7 +73,7 @@ test("blocked clipboard exposes the exact link for manual copying and clears it 
   const { share, button, status, element } = fixture();
   share.setSeat({ code: "5N61" }, 20);
   await button.click();
-  assert.equal(element("seat-share-address").value, "https://seat-location-map.web.app/s/5N61?view=full&v=20");
+  assert.equal(element("seat-share-address").value, "https://seat-location-map.web.app/s/5N61?r=20");
   assert.equal(element("seat-share-address").selected, true);
   assert.equal(element("seat-share-manual").hidden, false);
   assert.doesNotMatch(status.textContent, /복사했습니다/);
@@ -93,4 +93,24 @@ test("a delayed clipboard rejection cannot act on a newly selected seat", async 
   assert.equal(element("seat-share-manual").hidden, true);
   assert.equal(status.textContent, "");
   assert.match(button["aria-label"], /5N62/);
+});
+
+test("new and previously shared URLs load the live floor only when the static map is missing or older", async () => {
+  const viewer = readFileSync(new URL("../share/live-map.js", import.meta.url), "utf8");
+  for (const [search, publishedRevision, expectedReads] of [
+    ["?r=0", 20, 0], ["?r=20", 20, 0], ["?r=21", 20, 1],
+    ["?view=full&v=19", 20, 0], ["?view=full&v=21", 20, 1],
+    ["?v=21", 20, 1], ["", 20, 0], ["?r=0", null, 1]
+  ]) {
+    let reads = 0;
+    const image = { style: {} }, message = { setAttribute() {} };
+    const main = { querySelector: selector => selector === "img" ? image : message,
+      setAttribute() {}, removeAttribute() {}, append() {} };
+    const tag = publishedRevision === null ? null : { content: String(publishedRevision) };
+    const document = { querySelector: selector => selector === "main" ? main : tag,
+      createElement: () => ({ remove() {} }) };
+    await runInNewContext(viewer, { document, URLSearchParams, location: { search, pathname: "/s/5N61" },
+      fetch: async () => { reads++; return { ok: false }; } });
+    assert.equal(reads, expectedReads, search);
+  }
 });

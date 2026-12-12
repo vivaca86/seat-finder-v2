@@ -83,10 +83,9 @@ const escape = value => String(value).replace(/[&<>"']/g, char => ({
 })[char]);
 
 export function shareHtml({ origin, code, image, width, height, css, js, revision }) {
-  const title = escape(code) + " 좌석 위치";
+  const title = escape(code) + " 좌석 위치보기";
   const alt = escape(code) + " 좌석이 표시된 " + escape(code[0]) + "층 전체 지도";
   const canonical = escape(SeatSharePath.url(origin, code, revision));
-  const source = escape(origin + image);
   return `<!doctype html>
 <html lang="ko"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -95,11 +94,8 @@ export function shareHtml({ origin, code, image, width, height, css, js, revisio
 <meta name="seat-map-revision" content="${escape(revision)}">
 <meta property="og:type" content="website"><meta property="og:locale" content="ko_KR">
 <meta property="og:title" content="${title}"><meta property="og:url" content="${canonical}">
-<meta property="og:description" content="${alt}">
-<meta property="og:image" content="${source}"><meta property="og:image:type" content="image/png">
-<meta property="og:image:width" content="${width}"><meta property="og:image:height" content="${height}"><meta property="og:image:alt" content="${alt}">
 <link rel="stylesheet" href="${escape(css)}"><script defer src="${escape(js)}"></script><script defer src="/live/map.js"></script>
-</head><body><main><img src="${escape(image)}" width="${width}" height="${height}" alt="${alt}" draggable="false"></main></body></html>
+</head><body><main><a id="map-file" href="${escape(image)}" data-width="${width}" data-height="${height}" data-alt="${alt}">${title}</a></main></body></html>
 `;
 }
 
@@ -171,7 +167,7 @@ async function renderBatch({ chromium, url, floor, batch, origin, css, js, outpu
     for (const { code, source } of pending) {
       const bitmap = await readFile(source);
       const image = "/maps/" + hash(bitmap) + ".png";
-      // Read dimensions from the final PNG's IHDR so the preview and HTML match its actual pixels.
+      // Read the final PNG's dimensions for the map viewer.
       const width = bitmap.readUInt32BE(16);
       const height = bitmap.readUInt32BE(20);
       const html = shareHtml({ origin, code, image, width, height, css, js, revision: floor.revision });

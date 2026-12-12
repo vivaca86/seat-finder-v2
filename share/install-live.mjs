@@ -23,7 +23,8 @@ export async function installLiveFallback(output, { css, js }) {
   await writeFile(path.join(live, "seat.html"), `<!doctype html>
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, noarchive"><title>좌석 위치</title>
+<meta name="robots" content="noindex, noarchive"><title>좌석 위치보기</title>
+<meta property="og:title" content="좌석 위치보기"><meta property="og:type" content="website">
 <link rel="stylesheet" href="${css}"><script src="${js}" defer></script>
 <script src="/live/map.js" defer></script></head><body>
 <main aria-busy="true"><img hidden style="display:none" alt="좌석 위치" draggable="false">
