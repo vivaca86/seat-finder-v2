@@ -18,11 +18,18 @@ const floorKinds = {
 };
 
 const planInk = {
-  outside: "#e6eaf1", floor: "#f9fafc", wall: "#8795ab", light: "#b1bdce", room: "#edf0f5",
-  opening: "#e6eaf1", cross: "#cdd6e3", surface: "#e2e8f1", edge: "#94a4bb", seat: "#c7d3e3",
+  outside: "#e6eaf1", floor: "#f9fafc", wall: "#8795ab", light: "#b1bdce", room: "#f2f4f7",
+  opening: "#e6eaf1", cross: "#cdd6e3", edge: "#94a4bb", seat: "#c7d3e3",
   desk: "#dce3ee", deskEdge: "#8798b1", seam: "#a9b5c7", text: "#47576f",
   worktop: "#dce3ee", partition: "#8597b3", planterBench: "#e0e6ef", planterBed: "#cbd5e3",
   edit: "#284ee8", guide: "#3868ff", joined: "#172e98"
+};
+
+const commonSpaceInk = {
+  meeting: "#f6f1e9", booth: "#eee5d8", meetingWall: "#9d9283", meetingPartition: "#ac9f8f",
+  table: "#e1d2bc", tableEdge: "#a69782", chair: "#ad9d89", sofa: "#c6b6a0",
+  service: "#e1e6ed", partition: "#bbc5d0", lift: "#bac6d5", liftEdge: "#75869c",
+  hall: "#fbfcfe"
 };
 
 function floorPart(kind, x, y, width, height, extra = {}) {
@@ -32,10 +39,18 @@ function floorPart(kind, x, y, width, height, extra = {}) {
 class FloorParts {
   constructor() {
     this.items = [];
+    // Drawing roles live in the template, separate from editable and exported furniture.
+    this.roomUses = new Map();
   }
 
   box(kind, x, y, width, height, extra) {
     return this.add(floorPart(kind, x + width / 2, y + height / 2, width, height, extra));
+  }
+
+  room(use, x, y, width, height, extra) {
+    this.box("room", x, y, width, height, extra);
+    this.roomUses.set(this.items.at(-1).id, use);
+    return this;
   }
 
   dot(kind, x, y, width, extra) {
@@ -142,7 +157,30 @@ function paintPlanterBench(ctx, object) {
   paintPart(ctx, planInk.planterBed, planInk.deskEdge, .85);
 }
 
-function paintFloorPart(ctx, object, selected = false) {
+const namedRoomUses = new Map([
+  ["엘리베이터 홀", "hall"], ["회의실", "meeting"], ["공조실", "service"], ["화장실", "service"]
+]);
+
+function paintRoom(ctx, object, templateUse) {
+  const { label, light } = object;
+  const use = namedRoomUses.get(label) ?? templateUse;
+  const ink = commonSpaceInk;
+  partPath(ctx, object);
+  if (use === "hall") {
+    paintPart(ctx, ink.hall, ink.partition, .7);
+  } else if (use === "booth" || use === "meeting") {
+    const booth = use === "booth";
+    const partition = light && !booth;
+    paintPart(ctx, booth ? ink.booth : ink.meeting,
+      partition ? ink.meetingPartition : ink.meetingWall, partition ? 1 : 1.25);
+  } else if (use === "service") {
+    paintPart(ctx, ink.service, light ? ink.partition : planInk.wall, light ? .6 : 1.15);
+  } else {
+    paintPart(ctx, light ? planInk.floor : planInk.room, light ? ink.partition : planInk.wall, light ? .7 : 1.1);
+  }
+}
+
+function paintFloorPart(ctx, object, selected = false, roomUse) {
   const { kind, x, y, width: w, height: h, rotation, shape } = object;
   const halfW = w / 2, halfH = h / 2;
   ctx.save();
@@ -178,8 +216,7 @@ function paintFloorPart(ctx, object, selected = false) {
       ctx.restore();
       break;
     case "room":
-      partPath(ctx, object, 3.5);
-      paintPart(ctx, object.light ? "#f3f5f9" : planInk.room, object.light ? planInk.light : planInk.wall, object.light ? .48 : .75);
+      paintRoom(ctx, object, roomUse);
       break;
     case "desk":
       partPath(ctx, object, Math.min(4.8, h / 2));
@@ -192,28 +229,29 @@ function paintFloorPart(ctx, object, selected = false) {
       }
       break;
     case "table":
-    case "sofa":
-    case "cabinet":
-      if (kind === "table" && shape === "planter") {
+      if (shape === "planter") {
         paintPlanterBench(ctx, object);
         break;
       }
-      partPath(ctx, object, kind === "table" ? 3 : 2);
-      paintPart(ctx, planInk.surface, planInk.edge, .65);
-      if (kind === "sofa") partLines(ctx, [[[-halfW + 2, -h * .22], [halfW - 2, -h * .22]]], planInk.edge);
-      if (kind === "cabinet") {
-        const dividers = Math.min(12, Math.max(1, Math.round(w / 8) - 1));
-        partLines(ctx, Array.from({ length: dividers }, (_, i) => {
-          const x = -halfW + w * (i + 1) / (dividers + 1);
-          return [[x, -halfH], [x, halfH]];
-        }), planInk.edge, .65);
-      }
+      partPath(ctx, object, Math.min(w, h) * .16);
+      paintPart(ctx, commonSpaceInk.table, commonSpaceInk.tableEdge, .75);
+      break;
+    case "sofa":
+      partPath(ctx, object, 1.5);
+      paintPart(ctx, commonSpaceInk.sofa, commonSpaceInk.tableEdge, .65);
+      partLines(ctx, [[[-w * .43, -h * .26], [w * .43, -h * .26]]], commonSpaceInk.tableEdge, .7);
+      break;
+    case "cabinet":
+      partPath(ctx, object, .4);
+      paintPart(ctx, "#dce1e7", commonSpaceInk.partition, .7);
       break;
     case "seat":
-    case "chair":
       partPath(ctx, object, 1.3);
       paintPart(ctx, selected ? planInk.edit : planInk.seat, planInk.edge, .45);
-      if (kind === "chair") partLines(ctx, [[[-w * .28, h * .28], [w * .28, h * .28]]], planInk.deskEdge, .4);
+      break;
+    case "chair":
+      partPath(ctx, object, Math.min(w, h) * .28);
+      paintPart(ctx, commonSpaceInk.chair);
       break;
     case "pillar":
       partPath(ctx, { ...object, shape: "oval" });
@@ -222,32 +260,39 @@ function paintFloorPart(ctx, object, selected = false) {
       ctx.fillRect(-w * .15, -h * .15, w * .3, h * .3);
       break;
     case "stairs":
-      partPath(ctx, object, 1.2);
-      paintPart(ctx, planInk.opening, planInk.wall);
+      partPath(ctx, object);
+      paintPart(ctx, "#f0f3f7", planInk.wall, .9);
       ctx.save();
       ctx.clip();
       if (shape === "spiral") {
-        const rays = Array.from({ length: 18 }, (_, i) => {
-          const angle = i * Math.PI / 9;
+        const rays = Array.from({ length: 12 }, (_, i) => {
+          const angle = i * Math.PI / 6;
           return [[0, 0], [Math.cos(angle) * halfW, Math.sin(angle) * halfH]];
         });
         partLines(ctx, rays, planInk.light);
       } else {
-        const steps = Math.min(25, Math.max(4, Math.round(w / 3.8)));
+        const steps = Math.min(12, Math.max(4, Math.round(w / 5.5)));
         const treads = Array.from({ length: steps - 1 }, (_, i) => {
           const x = -halfW + w * (i + 1) / steps;
           return [[x, -halfH], [x, halfH]];
         });
-        partLines(ctx, treads, planInk.light);
-        partLines(ctx, [[[-halfW, 0], [halfW, 0]]], planInk.wall);
+        partLines(ctx, treads, planInk.light, .8);
       }
       ctx.restore();
       break;
-    case "elevator":
-      partPath(ctx, object, 1.4);
-      paintPart(ctx, planInk.seat, planInk.wall);
-      partLines(ctx, [[[-w * .22, halfH], [w * .22, halfH]]], planInk.wall, 2.3);
+    case "elevator": {
+      partPath(ctx, object);
+      paintPart(ctx, commonSpaceInk.lift, commonSpaceInk.liftEdge, .95);
+      const { a, b } = ctx.getTransform();
+      ctx.rotate(-Math.atan2(b, a));
+      const size = Math.min(w, h) * .22;
+      ctx.scale(size, size);
+      partLines(ctx, [
+        [[-.48, .8], [-.48, -.8]], [[-.88, -.38], [-.48, -.8], [-.08, -.38]],
+        [[.48, -.8], [.48, .8]], [[.08, .38], [.48, .8], [.88, .38]]
+      ], "#5e7189", .24);
       break;
+    }
     case "door":
       ctx.beginPath();
       ctx.moveTo(-halfW, halfH);
@@ -260,30 +305,55 @@ function paintFloorPart(ctx, object, selected = false) {
   ctx.restore();
 }
 
+const floorLabelWidths = new WeakMap();
+
 function paintFloorLabel(ctx, object, boardScale) {
   const { label, width, height } = object;
+  const offset = object.labelOffset ?? 0;
+  const hall = label === "엘리베이터 홀";
+  const family = '"Malgun Gothic", sans-serif';
   ctx.save();
   ctx.translate(object.x, object.y);
   ctx.rotate(object.rotation * Math.PI / 180);
-  ctx.translate(0, (object.labelOffset ?? 0) * height);
+  ctx.translate(0, offset * height);
   const m = ctx.getTransform(), unit = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
-  const span = (Math.abs(m.a) * width + Math.abs(m.c) * height) / unit;
-  const hall = label === "엘리베이터 홀";
-  const size = hall ? Math.max(10 / boardScale, Math.min(14, 16 / boardScale)) :
-    Math.min(15, 17 / boardScale, (span - 2) / (label.length * .92), (Math.abs(m.b) * width + Math.abs(m.d) * height) / unit * .55);
-  if (hall || size * boardScale >= 6.5) {
-    ctx.setTransform(unit, 0, 0, unit, m.e, m.f);
-    ctx.font = `${hall ? 700 : 600} ${size}px "Malgun Gothic", sans-serif`;
+  // Project an upright text block back into the object's axes, including rotated rooms
+  // and the nonuniform scale on the fourth floor. The block must fit on both axes.
+  const fit = (emWidth, emHeight) => Math.min(hall ? 18 : 14, 14 / boardScale,
+    (width - 3) * unit / (Math.abs(m.d) * emWidth + Math.abs(m.c) * emHeight),
+    (height * (1 - 2 * Math.abs(offset)) - 3) * unit / (Math.abs(m.b) * emWidth + Math.abs(m.a) * emHeight));
+  ctx.setTransform(unit, 0, 0, unit, m.e, m.f);
+  let measured = floorLabelWidths.get(object);
+  if (measured?.label !== label) {
+    ctx.font = `600 100px ${family}`;
+    measured = { label, widthEm: ctx.measureText(label).width / 100 };
+    floorLabelWidths.set(object, measured);
+  }
+  const horizontal = fit(measured.widthEm, 1.25);
+  // Hangul stays upright in a narrow elevator lobby. Leave a word break before 홀.
+  let letters = "", stacked = 0;
+  if (hall && horizontal * boardScale < 10) {
+    letters = "엘리베이터홀";
+    stacked = fit(1.15, 6.9);
+    if (stacked * boardScale < 8.5) {
+      letters = "승강기홀";
+      stacked = fit(1.15, 4.75);
+    }
+  }
+  const size = Math.max(horizontal, stacked);
+  if (size * boardScale >= 7) {
+    ctx.font = `600 ${size}px ${family}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.lineJoin = "round";
-    if (hall) {
-      ctx.lineWidth = 3 / boardScale;
-      ctx.strokeStyle = "#f9fafc";
-      ctx.strokeText(label, 0, 0);
-    }
     ctx.fillStyle = planInk.text;
-    ctx.fillText(label, 0, 0);
+    if (stacked > horizontal) {
+      for (let i = 0; i < letters.length; i++) {
+        const y = (i - (letters.length - 1) / 2) * 1.08 + (i === letters.length - 1 ? .18 : -.18);
+        ctx.fillText(letters[i], 0, y * size);
+      }
+    } else {
+      ctx.fillText(label, 0, 0);
+    }
   }
   ctx.restore();
 }
@@ -416,7 +486,7 @@ function elevatorViewTurns(objects) {
   return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 1 : 3) : (dy >= 0 ? 0 : 2);
 }
 
-function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverageNote, ...extras }) {
+function objectFloor({ frame, horizontalScale = 1, objects, roomUses, suggestZone, coverageNote, ...extras }) {
   const unitX = frame.width / boardSize, unitY = frame.height / boardSize;
   function toBoard({ x, y }) {
     return { x: (x - frame.x) / unitX, y: (y - frame.y) / unitY };
@@ -459,7 +529,7 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
       if (object.shape === "joined-workstation" && object.spotId) desks.set(object.spotId, object);
       if (!visible(object, (object.width + object.height) / 2 + 1)) continue;
       const active = selectedDesks.has(object.id) || Boolean(!mobileScope && object.spotId && object.spotId === activeSpotId);
-      paintFloorPart(ctx, object, active);
+      paintFloorPart(ctx, object, active, object.kind === "room" ? roomUses?.get(object.id) : undefined);
     }
     for (const spot of seatPoints) {
       const seat = seatPart(spot), desk = desks.get(spot.id);
@@ -487,7 +557,7 @@ function objectFloor({ frame, horizontalScale = 1, objects, suggestZone, coverag
       ctx.save();
       ctx.globalAlpha = .76;
       for (const object of preview) {
-        paintFloorPart(ctx, object);
+        paintFloorPart(ctx, object, false, object.kind === "room" ? roomUses?.get(object.id) : undefined);
         if (object.label && !Object.hasOwn(deskProfiles, object.shape)) paintFloorLabel(ctx, object, boardScale);
       }
       ctx.restore();

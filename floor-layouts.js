@@ -93,7 +93,7 @@ function meetingLayout(parts, x, y, w, h, count = 3) {
 }
 
 function focusBooth(parts, x, y) {
-  parts.box("room", x, y, 27, 32);
+  parts.room("booth", x, y, 27, 32);
   parts.box("sofa", x + 4, y + 5, 19, 6);
   parts.box("table", x + 7, y + 14, 10, 11);
   parts.dot("chair", x + 20, y + 23, 5);
@@ -108,31 +108,32 @@ function floorOutline(parts, step, cut = false) {
 
 function eastWing(parts, edge, cut = false) {
   const w = 606 - edge;
-  const room = (y, h, label = "") => parts.box("room", edge, y, w, h, { label });
-  const segment = (y, h) => parts.box("room", edge, y, w, h, { light: true });
-  parts.box("room", edge + 23, 16, w - 25, 48);
+  const core = (x, y, width, height, extra) => parts.room("service", x, y, width, height, extra);
+  const room = (y, h, label = "") => core(edge, y, w, h, { label });
+  const segment = (y, h) => core(edge, y, w, h, { light: true });
+  core(edge + 23, 16, w - 25, 48);
   parts.box("stairs", edge + 30, 21, w - 39, 29);
-  parts.box("room", edge, 68, w, 65, { label: "공조실" });
+  core(edge, 68, w, 65, { label: "공조실" });
   room(137, 43);
   for (let i = 0; i < 4; i++) {
     const x = edge + 7 + i * (w - 12) / 4;
-    parts.box("room", x, 142, (w - 12) / 4 - 2, 28, { light: true, label: i === 2 ? "화장실" : "" });
+    core(x, 142, (w - 12) / 4 - 2, 28, { light: true, label: i === 2 ? "화장실" : "" });
   }
   room(186, 76);
-  parts.box("room", edge + 5, 192, w * .36, 31, { light: true });
-  parts.box("room", edge + 5, 228, w * .37, 28, { light: true });
-  parts.box("room", edge + w * .46, 192, w * .49, 63, { light: true });
+  core(edge + 5, 192, w * .36, 31, { light: true });
+  core(edge + 5, 228, w * .37, 28, { light: true });
+  core(edge + w * .46, 192, w * .49, 63, { light: true });
   for (const y of [269, 337]) {
     segment(y - 3, 35);
     for (let i = 0; i < 3; i++) {
       parts.box("elevator", edge + 6 + i * w / 3, y + 2, w / 3 - 10, 25);
     }
   }
-  parts.box("room", edge, 304, w, 28, { light: true, label: "엘리베이터 홀" });
+  parts.room("hall", edge, 304, w, 28, { light: true, label: "엘리베이터 홀" });
   room(376, 58);
-  parts.box("room", edge + 5, 380, w * .36, 48, { light: true });
+  core(edge + 5, 380, w * .36, 48, { light: true });
   for (let i = 0; i < 3; i++) {
-    parts.box("room", edge + w * .45, 380 + i * 16, w * .48, 14, { light: true });
+    core(edge + w * .45, 380 + i * 16, w * .48, 14, { light: true });
   }
   room(444, 48);
   parts.box("elevator", edge + w * .48, 451, w * .34, 29);
@@ -141,8 +142,8 @@ function eastWing(parts, edge, cut = false) {
 }
 
 function southStairs(parts, x = 16, y = 519, w = 120) {
-  parts.box("room", x, y, w, 606 - y);
-  parts.box("room", x + 18, y + 8, w - 26, 51, { light: true });
+  parts.room("service", x, y, w, 606 - y);
+  parts.room("service", x + 18, y + 8, w - 26, 51, { light: true });
   parts.box("stairs", x + 25, y + 16, w - 41, 32, { label: "계단" });
   parts.runs("wall", [[[x + 43, y + 60], [x + 43, 606]]], 1.15, { light: true });
 }
@@ -159,7 +160,7 @@ function suite(parts, x, y, width, height, variant = "u") {
   const split = y + height * .53;
   const size = width / 3;
   for (let i = 0; i < 3; i++) {
-    parts.box("room", x + i * size + 2, split + 2, size - 4, height * .47 - 4, { light: true });
+    parts.room("meeting", x + i * size + 2, split + 2, size - 4, height * .47 - 4, { light: true });
     meetingLayout(parts, x + i * size + size * .31, split + 11, size * .38, Math.max(8, height * .47 - 23), 2);
   }
   if (variant === "u") {
@@ -304,7 +305,7 @@ function fifthFloor(parts) {
   suite(parts, 402, 329, 63, 124, "rect");
   southStairs(parts, 16, 519, 115);
   parts.box("room", 137, 520, 45, 83, { light: true });
-  parts.box("room", 185, 520, 68, 84);
+  parts.room("meeting", 185, 520, 68, 84);
   meetingLayout(parts, 203, 548, 26, 39, 4);
   pillars(parts, [[24, 29], [175, 26], [346, 26], [25, 204], [172, 206], [347, 206],
     [25, 418], [174, 418], [346, 417], [350, 591], [490, 417]]);
@@ -382,17 +383,17 @@ function ninthFloor(parts) {
   parts.box("opening", 179, 99, 161, 112);
   parts.box("opening", 179, 212, 161, 195, { shape: "oval", label: "중앙 오픈 공간" });
   parts.dot("stairs", 258, 134, 51, { shape: "spiral" });
-  parts.box("room", 84, 14, 88, 38);
+  parts.room("meeting", 84, 14, 88, 38);
   meetingLayout(parts, 98, 29, 29, 9);
   parts.box("room", 84, 99, 76, 95, { shape: "oval" });
   parts.box("sofa", 91, 139, 62, 9, { rotation: 51 });
   for (const [x, y] of [[109, 116], [132, 164], [107, 170]]) roundTableLayout(parts, x, y, 10, 3);
   for (const [y, height] of [[81, 112], [198, 111], [310, 103]]) {
-    parts.box("room", 14, y, 46, height);
+    parts.room("meeting", 14, y, 46, height);
     for (let yy = y + 9; yy < y + height - 10; yy += 26) meetingLayout(parts, 26, yy, 18, 9, 2);
   }
   for (const [y, height] of [[217, 56], [274, 38], [316, 96]]) {
-    parts.box("room", 86, y, 73, height);
+    parts.room("meeting", 86, y, 73, height);
     meetingLayout(parts, 105, y + 15, 37, 12, 4);
   }
   parts.box("room", 354, 92, 62, 70);
@@ -492,7 +493,7 @@ function additionalFloor(number, coordinates) {
   const suggestZone = ({ y }) => zones[y < referenceSize / 2 ? 0 : 1];
   const plan = objectFloor({
     frame: { x: 0, y: 0, width: referenceSize, height: referenceSize },
-    ...alignedFloorFurniture(number, parts.items, referenceSize), suggestZone,
+    ...alignedFloorFurniture(number, parts.items, referenceSize), roomUses: parts.roomUses, suggestZone,
     coverageNote: number === "2" ? "원본 도면에서 남쪽 일부는 확인되지 않았습니다." : ""
   });
   const spots = coordinates.map(([x, y]) => ({ id: `${x}:${y}`, x, y, zone: suggestZone({ y }) }));

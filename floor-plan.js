@@ -183,6 +183,8 @@ const floorPlan = (() => {
   const convertPaths = paths => paths.map(path => path.map(([x, y]) => [boardX(x), boardY(y)]));
   const box = (kind, x, y, w, h, opts) =>
     parts.box(kind, boardX(x), boardY(y), w * boardSize / frame.width, h * boardSize / frame.height, opts);
+  const room = (use, x, y, w, h, opts) =>
+    parts.room(use, boardX(x), boardY(y), w * boardSize / frame.width, h * boardSize / frame.height, opts);
   const dot = (kind, x, y, w, opts) => parts.dot(kind, boardX(x), boardY(y), w * boardSize / frame.height, opts);
 
   parts.runs("wall", convertPaths([[...outline, outline[0]]]), 2.3);
@@ -199,21 +201,26 @@ const floorPlan = (() => {
     dot("pillar", x, y, 47);
   }
 
-  const rooms = [
-    [280, 241, 320, 184], [2800, 280, 340, 162], [2668, 348, 117, 87],
+  box("room", 280, 241, 320, 184);
+  const serviceRooms = [
+    [2800, 280, 340, 162], [2668, 348, 117, 87],
     [2714, 482, 418, 260, "공조실"], [2658, 754, 464, 147], [2648, 960, 458, 275],
     [2646, 1259, 449, 121], [2646, 1538, 449, 121], [2636, 1670, 457, 271],
-    [2657, 1996, 430, 155], [2653, 2169, 416, 87], [2700, 2270, 362, 275, "공조실"],
-    [2040, 893, 406, 476], [2030, 1517, 410, 459], [322, 2256, 609, 317]
+    [2657, 1996, 430, 155], [2653, 2169, 416, 87], [2700, 2270, 362, 275, "공조실"]
   ];
-  for (const [x, y, w, h, label] of rooms) box("room", x, y, w, h, { label });
+  for (const [x, y, w, h, label] of serviceRooms) room("service", x, y, w, h, { label });
+  box("room", 2040, 893, 406, 476);
+  box("room", 2030, 1517, 410, 459);
+  room("service", 322, 2256, 609, 317);
   for (const [x, y, w, h, label] of [
     [2671, 766, 105, 123], [2799, 768, 160, 117, "화장실"],
     [2660, 974, 105, 93], [2776, 974, 153, 131], [2680, 1115, 252, 105],
-    [2654, 1686, 214, 76], [2654, 1774, 117, 151], [2734, 2016, 135, 111],
-    [2056, 1111, 243, 241, "회의실"], [2315, 1111, 116, 241], [492, 2281, 353, 195],
-    [2646, 1415, 449, 95, "엘리베이터 홀"]
-  ]) box("room", x, y, w, h, { light: true, label });
+    [2654, 1686, 214, 76], [2654, 1774, 117, 151], [2734, 2016, 135, 111]
+  ]) room("service", x, y, w, h, { light: true, label });
+  room("meeting", 2056, 1111, 243, 241, { light: true, label: "회의실" });
+  room("meeting", 2315, 1111, 116, 241, { light: true });
+  room("service", 492, 2281, 353, 195, { light: true });
+  room("hall", 2646, 1415, 449, 95, { light: true, label: "엘리베이터 홀" });
 
   box("stairs", 2825, 298, 225, 121, { label: "계단" });
   box("stairs", 524, 2316, 293, 130, { label: "계단" });
@@ -221,11 +228,11 @@ const floorPlan = (() => {
   for (const y of [1259, 1538]) {
     for (const x of [2673, 2809, 2945]) box("elevator", x, y + 15, 111, 90);
   }
-  for (const x of [2973, 3020, 3067]) box("room", x, 775, 43, 78, { light: true });
-  for (const y of [983, 1039, 1097, 1155]) box("room", 2957, y, 128, 49, { light: true });
-  for (const y of [1687, 1748, 1809, 1870]) box("room", 2883, y, 197, 50, { light: true });
+  for (const x of [2973, 3020, 3067]) room("service", x, 775, 43, 78, { light: true });
+  for (const y of [983, 1039, 1097, 1155]) room("service", 2957, y, 128, 49, { light: true });
+  for (const y of [1687, 1748, 1809, 1870]) room("service", 2883, y, 197, 50, { light: true });
   for (const x of [2056, 2190, 2324]) {
-    box("room", x, 913, 109, 179, { light: true });
+    room("meeting", x, 913, 109, 179, { light: true });
     meetingLayout(parts, boardX(x + 28), boardY(940), 12, 33, 4);
   }
   meetingLayout(parts, boardX(2345), boardY(1160), 12, 36, 4);
@@ -267,5 +274,5 @@ const floorPlan = (() => {
     ctx.restore();
   }
 
-  return objectFloor({ frame, horizontalScale, objects: parts.items, suggestZone: sideAt, seatZone, landmarkAreas, drawLandmarkArea });
+  return objectFloor({ frame, horizontalScale, objects: parts.items, roomUses: parts.roomUses, suggestZone: sideAt, seatZone, landmarkAreas, drawLandmarkArea });
 })();
