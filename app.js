@@ -996,7 +996,7 @@ function selectDraft(location, value, pointerType) {
 }
 
 function deskSeatAt(point) {
-  const desk = layoutPartAt(activeFloorParts(), mapView.plan.toBoard(point), 0);
+  const desk = layoutPartAt(mapView.plan.guideParts(activeFloorParts()), mapView.plan.toBoard(point), 0);
   if (desk?.kind !== "desk" || !desk.spotId) return null;
   const points = allSeatSpots();
   const spot = points.find(item => item.id === desk.spotId);

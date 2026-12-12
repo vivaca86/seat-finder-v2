@@ -149,14 +149,14 @@ function southStairs(parts, x = 16, y = 519, w = 120) {
 }
 
 function northwestLounge(parts) {
-  parts.box("room", 15, 15, 66, 47, { light: true });
+  parts.room("common", 15, 15, 66, 47, { light: true });
   parts.box("sofa", 44, 36, 29, 9);
   parts.box("cabinet", 54, 22, 20, 8);
   roundTableLayout(parts, 33, 40, 8, 3);
 }
 
 function suite(parts, x, y, width, height, variant = "u") {
-  parts.box("room", x, y, width, height, { light: true });
+  parts.room("common", x, y, width, height, { light: true });
   const split = y + height * .53;
   const size = width / 3;
   for (let i = 0; i < 3; i++) {
@@ -242,7 +242,7 @@ function thirdFloor(parts) {
   suite(parts, 375, 329, 90, 122, "rect");
   for (const y of [276, 349]) roundTableLayout(parts, 121, y, 26, 6);
   for (const y of [267, 326, 374]) parts.box("cabinet", 150, y, 8, 27);
-  parts.box("room", 170, 450, 180, 143, { shape: "south" });
+  parts.room("auditorium", 170, 450, 180, 143, { shape: "south" });
   parts.box("table", 222, 459, 76, 36, { shape: "south", label: "대강당" });
   for (let row = 0; row < 9; row++) {
     const radius = 41 + row * 8.2;
@@ -253,9 +253,9 @@ function thirdFloor(parts) {
         3.5, { rotation: angle * 180 / Math.PI - 90 });
     }
   }
-  parts.box("room", 375, 454, 103, 151, { light: true });
+  parts.room("common", 375, 454, 103, 151, { light: true });
   for (let y = 472; y < 592; y += 22) meetingLayout(parts, 394, y, 56, 6, 7);
-  parts.box("room", 15, 453, 100, 50, { light: true });
+  parts.room("common", 15, 453, 100, 50, { light: true });
   for (const x of [22, 54, 86]) meetingLayout(parts, x, 464, 18, 31, 2);
   southStairs(parts, 15, 504, 115);
   lowerCommons(parts, 179);
@@ -385,7 +385,7 @@ function ninthFloor(parts) {
   parts.dot("stairs", 258, 134, 51, { shape: "spiral" });
   parts.room("meeting", 84, 14, 88, 38);
   meetingLayout(parts, 98, 29, 29, 9);
-  parts.box("room", 84, 99, 76, 95, { shape: "oval" });
+  parts.room("common", 84, 99, 76, 95, { shape: "oval" });
   parts.box("sofa", 91, 139, 62, 9, { rotation: 51 });
   for (const [x, y] of [[109, 116], [132, 164], [107, 170]]) roundTableLayout(parts, x, y, 10, 3);
   for (const [y, height] of [[81, 112], [198, 111], [310, 103]]) {
@@ -396,9 +396,9 @@ function ninthFloor(parts) {
     parts.room("meeting", 86, y, 73, height);
     meetingLayout(parts, 105, y + 15, 37, 12, 4);
   }
-  parts.box("room", 354, 92, 62, 70);
-  parts.box("room", 426, 92, 54, 70);
-  parts.box("room", 358, 216, 107, 75);
+  parts.room("common", 354, 92, 62, 70);
+  parts.room("common", 426, 92, 54, 70);
+  parts.room("common", 358, 216, 107, 75);
   for (const [x, y] of [[366, 111], [393, 133], [439, 109], [453, 138], [374, 239], [419, 245]]) {
     roundTableLayout(parts, x, y, 11, 3);
   }
@@ -421,7 +421,7 @@ function ninthFloor(parts) {
   worktops(parts, shiftRuns(eastLowerDesks, 2, 3));
   focusBooth(parts, 323, 483);
   southStairs(parts, 16, 521, 131);
-  parts.box("room", 150, 523, 56, 83);
+  parts.room("meeting", 150, 523, 56, 83);
   parts.box("table", 173, 540, 25, 43, { shape: "east" });
   for (const y of [544, 555, 568, 581]) parts.dot("chair", 196, y, 4.5);
   pillars(parts, [[29, 26], [175, 25], [348, 25], [25, 209], [175, 210], [347, 210],

@@ -502,7 +502,7 @@ function renderLayoutDrawing(placement = visibleLayoutPlacement()) {
   const edit = state.layoutEdit;
   const availableEdges = availableWorkstationEdges(edit);
   const joinedEdges = placement?.seams ?? (seam ? [seam] : []);
-  mapView.setFloorParts(parts, selection, [], rotationPart, joinedEdges, availableEdges, mobileScope);
+  mapView.setFloorParts(parts, selection, [], rotationPart, joinedEdges, availableEdges, mobileScope, Boolean(edit));
   renderMobileLayoutScope(mobileScope ?? [], mobileScope ? placement : null);
   if (!edit || edit.dragging) return;
   const placing = edit.action === "move" || edit.action === "add";

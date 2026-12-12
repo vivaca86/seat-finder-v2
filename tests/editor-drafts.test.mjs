@@ -14,7 +14,7 @@ function numberDraftFixture() {
     getItem: key => values.get(key) ?? null, removeItem: key => values.delete(key) };
   const original = { id: "one", code: "8N49", zone: "8N", spotId: "p1", x: 3, y: 4 };
   const points = [{ id: "p1", zone: "8N", x: 3, y: 4 }, { id: "p2", zone: "8N", x: 7, y: 6 }];
-  const plan = { toBoard: point => point };
+  const plan = { toBoard: point => point, guideParts: parts => parts };
   const state = { floor: "8", mode: "register", seats: [original], draft: { ...original, original } };
   const fields = new Map(), controls = new Map(), seatSync = { canEdit: true }, recent = [];
   const ui = new Proxy({}, { get(_, name) {

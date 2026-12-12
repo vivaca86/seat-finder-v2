@@ -158,8 +158,9 @@ class MapView {
     this.requestDraw();
   }
 
-  setFloorParts(parts, selection, preview, rotationPart, joinedEdges = [], availableEdges = null, mobileScope = null) {
+  setFloorParts(parts, selection, preview, rotationPart, joinedEdges = [], availableEdges = null, mobileScope = null, editingLayout = false) {
     this.parts = parts;
+    this.editingLayout = editingLayout;
     this.partSelection = selection;
     this.partPreview = preview;
     this.rotationPart = rotationPart;
@@ -1058,7 +1059,7 @@ class MapView {
     ctx.transform(projection.a, projection.b, projection.c, projection.d, projection.e, projection.f);
     this.positionMarkers(projection, width, height);
     this.plan.draw(ctx, this.seatPoints, this.parts, this.partSelection, this.partPreview,
-      { activeSpotId: this.activeSpotId, boardScale: this.boardScale, viewport: this.visibleBoard(), mobileScope: this.mobileScope });
+      { activeSpotId: this.activeSpotId, boardScale: this.boardScale, viewport: this.visibleBoard(), mobileScope: this.mobileScope, editingLayout: this.editingLayout });
     if (this.joinedEdges?.length && !this.availableEdges) {
       ctx.beginPath();
       for (const seam of this.joinedEdges) {

@@ -307,10 +307,20 @@ function paintFloorPart(ctx, object, selected = false, roomUse) {
 
 const floorLabelWidths = new WeakMap();
 
-function paintFloorLabel(ctx, object, boardScale) {
-  const { label, width, height } = object;
+function floorDisplayLabel(object, roomUse) {
+  const saved = object.label?.trim();
+  if (saved || object.kind !== "room") return saved;
+  if (roomUse === "meeting") return "회의실";
+  if (roomUse === "booth") return "부스";
+  if (roomUse === "auditorium") return "대강당";
+}
+
+function paintFloorLabel(ctx, object, boardScale, label = object.label) {
+  const { width, height } = object;
   const offset = object.labelOffset ?? 0;
   const hall = label === "엘리베이터 홀";
+  const compactRoom = label === "회의실" || label === "부스";
+  const padding = compactRoom ? 1.5 : 3;
   const family = '"Malgun Gothic", sans-serif';
   ctx.save();
   ctx.translate(object.x, object.y);
@@ -320,8 +330,8 @@ function paintFloorLabel(ctx, object, boardScale) {
   // Project an upright text block back into the object's axes, including rotated rooms
   // and the nonuniform scale on the fourth floor. The block must fit on both axes.
   const fit = (emWidth, emHeight) => Math.min(hall ? 18 : 14, 14 / boardScale,
-    (width - 3) * unit / (Math.abs(m.d) * emWidth + Math.abs(m.c) * emHeight),
-    (height * (1 - 2 * Math.abs(offset)) - 3) * unit / (Math.abs(m.b) * emWidth + Math.abs(m.a) * emHeight));
+    (width - padding) * unit / (Math.abs(m.d) * emWidth + Math.abs(m.c) * emHeight),
+    (height * (1 - 2 * Math.abs(offset)) - padding) * unit / (Math.abs(m.b) * emWidth + Math.abs(m.a) * emHeight));
   ctx.setTransform(unit, 0, 0, unit, m.e, m.f);
   let measured = floorLabelWidths.get(object);
   if (measured?.label !== label) {
@@ -329,8 +339,8 @@ function paintFloorLabel(ctx, object, boardScale) {
     measured = { label, widthEm: ctx.measureText(label).width / 100 };
     floorLabelWidths.set(object, measured);
   }
-  const horizontal = fit(measured.widthEm, 1.25);
-  // Hangul stays upright in a narrow elevator lobby. Leave a word break before 홀.
+  const horizontal = fit(measured.widthEm, compactRoom ? 1.05 : 1.25);
+  // Keep the Hangul upright in narrow rooms. Leave a word break before 홀.
   let letters = "", stacked = 0;
   if (hall && horizontal * boardScale < 10) {
     letters = "엘리베이터홀";
@@ -339,6 +349,9 @@ function paintFloorLabel(ctx, object, boardScale) {
       letters = "승강기홀";
       stacked = fit(1.15, 4.75);
     }
+  } else if (compactRoom && horizontal * boardScale < 8) {
+    letters = label;
+    stacked = fit(1.15, letters.length * 1.1);
   }
   const size = Math.max(horizontal, stacked);
   if (size * boardScale >= 7) {
@@ -348,7 +361,8 @@ function paintFloorLabel(ctx, object, boardScale) {
     ctx.fillStyle = planInk.text;
     if (stacked > horizontal) {
       for (let i = 0; i < letters.length; i++) {
-        const y = (i - (letters.length - 1) / 2) * 1.08 + (i === letters.length - 1 ? .18 : -.18);
+        const wordGap = hall ? (i === letters.length - 1 ? .18 : -.18) : 0;
+        const y = (i - (letters.length - 1) / 2) * 1.08 + wordGap;
         ctx.fillText(letters[i], 0, y * size);
       }
     } else {
@@ -486,8 +500,23 @@ function elevatorViewTurns(objects) {
   return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 1 : 3) : (dy >= 0 ? 0 : 2);
 }
 
+const enclosedRoomUses = new Set(["meeting", "booth", "common", "auditorium"]);
+const decorativeKinds = new Set(["chair", "table", "sofa", "cabinet"]);
+
 function objectFloor({ frame, horizontalScale = 1, objects, roomUses, suggestZone, coverageNote, ...extras }) {
   const unitX = frame.width / boardSize, unitY = frame.height / boardSize;
+  function guideParts(parts = objects) {
+    const rooms = parts.filter(part => part.kind === "room" &&
+      enclosedRoomUses.has(namedRoomUses.get(part.label) ?? roomUses?.get(part.id)));
+    return parts.filter(part => {
+      if (!decorativeKinds.has(part.kind) || part.spotId || Object.hasOwn(deskProfiles, part.shape)) return true;
+      return !rooms.some(room => {
+        const reach = (room.width + room.height) / 2;
+        return Math.abs(room.x - part.x) <= reach && Math.abs(room.y - part.y) <= reach && partContains(room, part);
+      });
+    });
+  }
+
   function toBoard({ x, y }) {
     return { x: (x - frame.x) / unitX, y: (y - frame.y) / unitY };
   }
@@ -507,7 +536,7 @@ function objectFloor({ frame, horizontalScale = 1, objects, roomUses, suggestZon
     return floorPart("seat", x, y, ...floorKinds.seat.size);
   }
 
-  function draw(ctx, seatPoints, parts = objects, selection = [], preview = [], { activeSpotId, boardScale = 1, viewport, mobileScope } = {}) {
+  function draw(ctx, seatPoints, parts = objects, selection = [], preview = [], { activeSpotId, boardScale = 1, viewport, mobileScope, editingLayout = false } = {}) {
     ctx.save();
     ctx.translate(frame.x, frame.y);
     ctx.scale(unitX, unitY);
@@ -519,7 +548,8 @@ function objectFloor({ frame, horizontalScale = 1, objects, roomUses, suggestZon
     ctx.beginPath();
     ctx.rect(0, 0, boardSize, boardSize);
     ctx.clip();
-    const ordered = [...parts].sort((a, b) => floorKinds[a.kind].layer - floorKinds[b.kind].layer);
+    const ordered = editingLayout ? [...parts] : guideParts(parts);
+    ordered.sort((a, b) => floorKinds[a.kind].layer - floorKinds[b.kind].layer);
     const selectedDesks = new Set(selection.filter(part => part.kind === "desk").map(part => part.id));
     const selectedSpots = mobileScope && new Set(mobileScope.filter(item => item.object.kind === "seat").map(item => item.newSpotId ?? item.seats?.spot?.id));
     const desks = new Map();
@@ -539,8 +569,9 @@ function objectFloor({ frame, horizontalScale = 1, objects, roomUses, suggestZon
       else paintFloorPart(ctx, seat, active);
     }
     for (const object of ordered) {
-      if (object.label && !Object.hasOwn(deskProfiles, object.shape) && visible(object, (object.width + object.height) / 2)) {
-        paintFloorLabel(ctx, object, boardScale);
+      const label = floorDisplayLabel(object, !editingLayout && object.kind === "room" && roomUses?.get(object.id));
+      if (label && !Object.hasOwn(deskProfiles, object.shape) && visible(object, (object.width + object.height) / 2)) {
+        paintFloorLabel(ctx, object, boardScale, label);
       }
     }
     if (mobileScope) {
@@ -558,7 +589,8 @@ function objectFloor({ frame, horizontalScale = 1, objects, roomUses, suggestZon
       ctx.globalAlpha = .76;
       for (const object of preview) {
         paintFloorPart(ctx, object, false, object.kind === "room" ? roomUses?.get(object.id) : undefined);
-        if (object.label && !Object.hasOwn(deskProfiles, object.shape)) paintFloorLabel(ctx, object, boardScale);
+        const label = floorDisplayLabel(object);
+        if (label && !Object.hasOwn(deskProfiles, object.shape)) paintFloorLabel(ctx, object, boardScale, label);
       }
       ctx.restore();
       for (const object of preview) outlinePart(ctx, object, true);
@@ -568,5 +600,5 @@ function objectFloor({ frame, horizontalScale = 1, objects, roomUses, suggestZon
   }
 
   return { frame, horizontalScale, objects, coverageNote, ...extras, viewTurns: elevatorViewTurns(objects),
-    toBoard, fromBoard, floorZone, seatPart, draw };
+    toBoard, fromBoard, floorZone, seatPart, guideParts, draw };
 }

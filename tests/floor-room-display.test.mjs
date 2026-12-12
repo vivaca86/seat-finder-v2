@@ -7,6 +7,17 @@ const source = readFileSync(new URL("../floor-objects.js", import.meta.url), "ut
 const { FloorParts, objectFloor, paintFloorLabel, commonSpaceInk } = runInNewContext(source +
   "\n({ FloorParts, objectFloor, paintFloorLabel, commonSpaceInk })", { deskProfiles: {} });
 
+function capturePlan(plan, parts, options) {
+  const fills = [], labels = [];
+  const ctx = { save() {}, restore() {}, translate() {}, scale() {}, rotate() {}, beginPath() {},
+    rect() {}, clip() {}, fillRect() {}, strokeRect() {}, roundRect() {}, stroke() {}, setTransform() {},
+    getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+    measureText: text => ({ width: Array.from(text).length * 100 }),
+    fillText(text) { labels.push(text); }, fill() { fills.push(this.fillStyle); } };
+  plan.draw(ctx, [], parts, [], [], options);
+  return { fills, labels };
+}
+
 test("room styling follows restored furniture IDs without depending on array order or new saved fields", () => {
   const template = new FloorParts();
   template.room("booth", 20, 20, 27, 32);
@@ -15,14 +26,32 @@ test("room styling follows restored furniture IDs without depending on array ord
   const initial = JSON.stringify(restored);
   const plan = objectFloor({ frame: { x: 0, y: 0, width: 620, height: 620 },
     objects: template.items, roomUses: template.roomUses });
-  const fills = [];
-  const ctx = { save() {}, restore() {}, translate() {}, scale() {}, rotate() {}, beginPath() {},
-    rect() {}, clip() {}, fillRect() {}, strokeRect() {}, roundRect() {}, stroke() {},
-    fill() { fills.push(this.fillStyle); } };
-  plan.draw(ctx, [], restored);
+  const { fills, labels } = capturePlan(plan, restored);
   assert.deepEqual(fills, [commonSpaceInk.service, commonSpaceInk.booth]);
+  assert.deepEqual(labels, ["부스"]);
   assert.equal(JSON.stringify(restored), initial);
   assert.ok(restored.every(object => !Object.hasOwn(object, "roomUse")));
+});
+
+test("a meeting room shows its name in the finder while its template furniture remains editable", () => {
+  const template = new FloorParts();
+  template.room("meeting", 12, 12, 110, 100);
+  template.box("table", 50, 55, 15, 8);
+  template.box("table", 150, 55, 15, 8);
+  const plan = objectFloor({ frame: { x: 0, y: 0, width: 620, height: 620 },
+    objects: template.items, roomUses: template.roomUses });
+  const restored = JSON.parse(JSON.stringify(template.items));
+  // Previously edited floors may have resized the original conference table to fit the room.
+  restored[1].width += 5;
+  const tables = drawing => drawing.fills.filter(color => color === commonSpaceInk.table).length;
+  assert.equal(tables(capturePlan(plan, restored)), 1);
+  assert.deepEqual(capturePlan(plan, restored).labels, ["회의실"]);
+  assert.equal(tables(capturePlan(plan, restored, { editingLayout: true })), 2);
+  restored[0].label = "701회의실";
+  assert.deepEqual(capturePlan(plan, restored).labels, ["701회의실"]);
+  const movedFurniture = restored.map(part => part.id === restored[1].id ? { ...part, x: 250 } : part);
+  assert.equal(tables(capturePlan(plan, movedFurniture)), 2);
+  assert.equal(tables(capturePlan(plan, restored.slice(1))), 2);
 });
 
 test("the hall name fits between lift banks at phone fit and zoom with the floor turned 90 degrees", () => {
