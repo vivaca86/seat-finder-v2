@@ -12,6 +12,10 @@ globalThis.seatReview = (() => {
     previous.stop?.();
     view.panel.hidden = true;
     view.open.hidden = false;
+    view.target.replaceChildren();
+    view.reason.textContent = "";
+    view.count.textContent = "";
+    view.message.textContent = "";
     mapView.setReviewMarkers([]);
   }
 
@@ -24,6 +28,12 @@ globalThis.seatReview = (() => {
     ui.editorMore.open = false;
     view.panel.hidden = false;
     view.open.hidden = true;
+    if (!privateReviewReady) {
+      current.failed = true;
+      current.notice = "검수 목록을 불러오지 못했습니다. 편집에 다시 들어와 주세요.";
+      sync();
+      return;
+    }
     current.waitTimer = setTimeout(() => {
       if (session === current && !current.ready) {
         current.waiting = true;
@@ -112,7 +122,7 @@ globalThis.seatReview = (() => {
       selected && locked ? "편집을 마치면 이 위치의 검수를 완료할 수 있습니다." : "");
     view.message.textContent = notice;
     view.message.hidden = !notice;
-    view.retry.hidden = !current.failed && !current.waiting;
+    view.retry.hidden = !privateReviewReady || (!current.failed && !current.waiting);
   }
 
   function pick(id, focus) {

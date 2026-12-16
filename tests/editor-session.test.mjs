@@ -21,6 +21,13 @@ function storeFixture(browser = {}) {
   let nextUid = 0;
   const memory = {};
   const api = runInNewContext(storeSource + "\n({enableEditor,disableEditor,watchEditor,updateCloudFloor,undoCloudFloor,restoreCloudFloor,settled:()=>authQueue})", {
+    reserveAttempt: async () => ({client:"mock-client", nonce:webcrypto.randomUUID(), info:{count:1,tier:0}}),
+    getDocFromServer: async () => ({data:()=>({})}), resetAttempts: async () => {},
+    clearTimeout, onSnapshot: (ref, options, cb) => {
+      cb({ metadata: { fromCache: false }, docs: [] });
+      return () => {};
+    },
+    countSeatChanges: () => 0, projectionChanges: () => new Map(),
     firebaseConfig: {}, initializeApp: () => ({}), getFirestore: () => ({}), collection: () => ({}),
     inMemoryPersistence: memory, initializeAuth: (_, options) => {
       assert.equal(options.persistence, memory); return auth;
@@ -30,7 +37,8 @@ function storeFixture(browser = {}) {
     doc: (_db, collection, uid) => ({ collection, uid }), serverTimestamp: () => "server-time",
     setDoc: async (ref, grant) => { grants.push({ uid: ref.uid, grant }); await behavior.write(); },
     deleteDoc: async ref => { removed.push(ref.uid); await behavior.remove(); },
-    crypto: webcrypto, TextEncoder, navigator: { onLine: true }, setTimeout, URL, ...browser
+    crypto: webcrypto, TextEncoder, navigator: { onLine: true },
+    setTimeout: (callback, delay) => setTimeout(callback, delay).unref(), URL, ...browser
   });
   return { api, auth, grants, removed, behavior };
 }
@@ -93,7 +101,7 @@ test("every entry submits its supplied credential; a cleared anonymous identity 
   assert.deepEqual(grants.map(g => g.uid), ["1", "1", "1"]);
   assert.notEqual(grants[0].grant.key, grants[1].grant.key);
   assert.equal(grants[2].grant.issuedAt, "server-time");
-  assert.deepEqual(Object.keys(grants[2].grant).sort(), ["issuedAt", "key"]);
+  assert.deepEqual(Object.keys(grants[2].grant).sort(), ["client", "issuedAt", "key", "nonce"]);
 });
 
 test("parallel save reads archive the actual transaction revision, including after another editor saves", async () => {

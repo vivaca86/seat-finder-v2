@@ -55,16 +55,16 @@ test("review marks use server-confirmed snapshots and editor sessions only", asy
   const { notify: snapshot, error } = state.subscription;
   const emit = (ids, fromCache = false, hasPendingWrites = false) =>
     snapshot({ docs: ids.map(id => ({ id })), metadata: { fromCache, hasPendingWrites } });
-  emit(["f5-desk"], true);
+  emit(["f8-desk"], true);
   emit([]);
-  emit(["f2-n63"], false, true);
-  emit(["f2-n63"]);
-  emit(["f2-n63", "f2-n64"]);
-  assert.deepEqual(delivered, [[], ["f2-n63"], ["f2-n63", "f2-n64"]]);
+  emit(["f6-n901"], false, true);
+  emit(["f6-n901"]);
+  emit(["f6-n901", "f6-n902"]);
+  assert.deepEqual(delivered, [[], ["f6-n901"], ["f6-n901", "f6-n902"]]);
   error(new Error("permission-denied"));
   assert.equal(errors.at(-1), "permission-denied");
   api.disableEditor();
-  emit(["f5-desk"]);
+  emit(["f8-desk"]);
   error(new Error("old session"));
   assert.equal(delivered.length, 3);
   assert.equal(errors.length, 2);
@@ -74,30 +74,29 @@ test("review marks use server-confirmed snapshots and editor sessions only", asy
 
 test("a successful confirmation is immutable across retries and a failed commit remains unconfirmed", async () => {
   const { api, state, records, navigator } = fixture();
-  await assert.rejects(api.acknowledgeSeatReview("f5-desk"), /access/);
+  await assert.rejects(api.acknowledgeSeatReview("f8-desk"), /access/);
   api.enter();
-  await assert.rejects(api.acknowledgeSeatReview("f5-desk/nested/path"), /Invalid/);
+  await assert.rejects(api.acknowledgeSeatReview("f8-desk/nested/path"), /Invalid/);
   navigator.onLine = false;
-  await assert.rejects(api.acknowledgeSeatReview("f5-desk"), /connection/);
+  await assert.rejects(api.acknowledgeSeatReview("f8-desk"), /connection/);
   navigator.onLine = true;
   state.beforeCommit = () => { throw Error("commit rejected"); };
-  await assert.rejects(api.acknowledgeSeatReview("f5-desk"), /commit rejected/);
+  await assert.rejects(api.acknowledgeSeatReview("f8-desk"), /commit rejected/);
   assert.equal(records.size, 0);
   state.beforeCommit = () => {};
-  await api.acknowledgeSeatReview("f5-desk");
-  const first = records.get(path + "/f5-desk");
+  await api.acknowledgeSeatReview("f8-desk");
+  const first = records.get(path + "/f8-desk");
   assert.deepEqual({ ...first }, { checkedAt: "server-time" });
-  await api.acknowledgeSeatReview("f5-desk");
+  await api.acknowledgeSeatReview("f8-desk");
   assert.equal(state.writes, 1);
-  assert.equal(records.get(path + "/f5-desk"), first);
+  assert.equal(records.get(path + "/f8-desk"), first);
   state.beforeGet = () => api.disableEditor();
-  await assert.rejects(api.acknowledgeSeatReview("f8-n98"), /session ended/);
+  await assert.rejects(api.acknowledgeSeatReview("f6-n903"), /session ended/);
   assert.equal(state.writes, 1);
 });
 
-test("Firestore review document IDs exactly cover the audit catalog", () => {
-  const ids = runInNewContext(read("review-catalog.js") + "\nseatReviewCatalog.map(issue => issue.id)");
+test("review IDs stay in the private catalog", () => {
   const allowed = read("firestore.rules").match(/function isReviewIssue\(\)\s*\{([\s\S]*?)\}/)[1];
-  const ruleIds = [...allowed.matchAll(/'([^']+)'/g)].map(m => m[1]);
-  assert.deepEqual(ruleIds.sort(), Array.from(ids).sort());
+  assert.match(allowed, /issueId in get\([^\n]+\/sites\/seat-finder\/private\/review\)\.data\.ids/);
+  assert.doesNotMatch(allowed, /'f[2-9]-(?:[ns][0-9]+|desk)'/);
 });

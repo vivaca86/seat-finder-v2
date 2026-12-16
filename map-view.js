@@ -628,7 +628,8 @@ class MapView {
           node.type = "button";
           node.dataset.seatId = point.id;
           node.tabIndex = -1;
-          node.addEventListener("click", event => this.selectMarker(point.id, event.detail ? event.pointerType || "mouse" : "keyboard"));
+          node.addEventListener("click", event => this.selectMarker(event.currentTarget.dataset.seatId,
+            event.detail ? event.pointerType || "mouse" : "keyboard"));
         }
         const label = document.createElement("span");
         label.className = "marker-label";
@@ -643,7 +644,8 @@ class MapView {
       marker.node.className = `map-marker${point.active ? " is-active" : ""}${point.draft ? " is-draft" : ""}`;
       marker.node.classList.toggle("is-removal", Boolean(point.removal));
       if (!point.draft) {
-        marker.node.setAttribute("aria-label", recent ? `${point.code} 방금 등록한 좌석` : `${point.code} 좌석`);
+        const label = point.code ? (recent ? `${point.code} 방금 등록한 좌석` : `${point.code} 좌석`) : "좌석 번호 확인";
+        marker.node.setAttribute("aria-label", label);
         marker.node.title = showLabels ? point.code : "";
       }
       marker.label.textContent = point.code;

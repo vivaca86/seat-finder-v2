@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { checkOrigin, readFloors, shareHtml } from "../share/build.mjs";
+import { Script } from "node:vm";
+import { build, checkOrigin, loadFloors, readFloors, shareHtml } from "../share/build.mjs";
 
 const records = () => Array.from({ length: 8 }, (_, n) => ({
   floor: String(n + 2), revision: n, layout: '{"seats":[]}'
@@ -36,21 +40,57 @@ test("incomplete or ambiguous floor data cannot become a share release", () => {
   assert.deepEqual(floor.raw.seats[0], { code: "2N01", x: 5, y: 8 });
 });
 
-test("the share preview has a seat title and links to the original full-size bitmap", () => {
+test("only a local snapshot can be used for release checks", async () => {
+  await assert.rejects(loadFloors(), /--snapshot/);
+});
+
+test("a verified snapshot produces generic shells, never a roster or static numbered images", async () => {
+  const temporary = await mkdtemp(path.join(tmpdir(), "seat-share-test-"));
+  const snapshot = path.join(temporary, "backup.json");
+  const out = path.join(temporary, "public");
+  try {
+    const floors = records().map(({ floor, layout, revision }) => {
+      if (floor === "2") layout = '{"seats":[{"code":"2N888","id":"private-spot-test"}]}';
+      return { floor, record: { layout, revision }, seatCount: JSON.parse(layout).seats.length,
+        sha256: createHash("sha256").update(layout).digest("hex") };
+    });
+    await writeFile(snapshot, JSON.stringify({ format: "seat-finder-v2-backup", version: 1, floors }));
+    await build({ origin: "https://seat.example", out, snapshot });
+    assert.deepEqual((await readdir(out)).sort(), ["404.html", "assets", "live", "robots.txt", "s"]);
+    assert.deepEqual((await readdir(path.join(out, "live"))).sort(), ["firebase-config.js", "public-lookup.js", "seat.html"]);
+    const previews = await readdir(path.join(out, "s"));
+    assert.equal(previews.length, 8 * 2 * 120);
+    assert.ok(previews.includes("3N1.html"));
+    assert.ok(!previews.includes("2N888.html"));
+    const assets = await readdir(path.join(out, "assets"));
+    assert.deepEqual(assets.map(file => path.extname(file)).sort(), [".css", ".js"]);
+    const renderer = await readFile(path.join(out, "assets", assets.find(name => name.endsWith(".js"))), "utf8");
+    assert.doesNotThrow(() => new Script(renderer));
+    assert.doesNotMatch(renderer, /private-spot-test|2N888|seatReviewCatalog/);
+    assert.match(renderer, /\/live\/public-lookup\.js/);
+  } finally {
+    if (path.dirname(temporary) === tmpdir() && path.basename(temporary).startsWith("seat-share-test-")) {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  }
+});
+
+test("the compact preview has an escaped seat title but no public bitmap or roster metadata", () => {
   const origin = checkOrigin("https://seat.example/");
-  const image = "/maps/a.png";
-  const html = shareHtml({ origin, code: '5N2"<A>', image, width: 1600, height: 1600, css: "/assets/v.css", js: "/assets/v.js", revision: 151 });
-  assert.doesNotMatch(html, /og:(?:image|description)|<img\b/);
+  const code = '5N2"<A>';
+  const html = shareHtml({ origin, code, css: "/assets/v.css", js: "/assets/v.js" });
+  assert.doesNotMatch(html, /og:(?:image|description)|<img\b|\/maps\/|\.png|seat-map-revision|[?&]r=/);
   const title = "5N2&quot;&lt;A&gt; 좌석 위치보기";
-  assert.ok(html.includes(`<meta property="og:title" content="${title}">`));
-  assert.ok(html.includes(`<title>${title}</title>`));
-  assert.ok(html.includes(`<a id="map-file" href="${image}" data-width="1600" data-height="1600" data-alt="5N2&quot;&lt;A&gt; 좌석이 표시된 5층 전체 지도">${title}</a>`));
-  assert.match(html, /<meta name="seat-map-revision" content="151">/);
-  const sharedUrl = SeatSharePath.url(origin, '5N2"<A>', 151).replaceAll("&", "&amp;");
-  assert.ok(html.includes(`<link rel="canonical" href="${sharedUrl}">`));
-  assert.ok(html.includes(`<meta property="og:url" content="${sharedUrl}">`));
-  assert.ok(html.indexOf('src="/assets/v.js"') < html.indexOf('src="/live/map.js"'));
+  assert.ok(html.includes('<meta property="og:title" content="' + title + '">'));
+  assert.ok(html.includes("<title>" + title + "</title>"));
+  const sharedUrl = origin + SeatSharePath.path(code);
+  assert.ok(html.includes('<link rel="canonical" href="' + sharedUrl + '">'));
+  assert.ok(html.includes('<meta property="og:url" content="' + sharedUrl + '">'));
+  assert.ok(html.includes('src="/assets/v.js"'));
   assert.doesNotMatch(html, /user-scalable=no|maximum-scale=1/);
   assert.throws(() => checkOrigin("https://seat.example/editor"), /원점/);
   assert.throws(() => checkOrigin("http://seat.example"), /원점/);
+  const fallback = shareHtml({ origin, css: "/assets/v.css", js: "/assets/v.js" });
+  assert.match(fallback, /<title>좌석 위치보기<\/title>/);
+  assert.doesNotMatch(fallback, /undefined|canonical|og:url/);
 });

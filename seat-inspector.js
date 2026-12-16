@@ -128,7 +128,7 @@ function renderSeatInspector() {
   inspector["seat-location"].textContent = location;
   document.body.classList.toggle("has-inspected-seat", Boolean(seat));
 
-  const neighbors = finding && seat && !area ? state.seats.filter(other => other.id !== seat.id && !other.areaId)
+  const neighbors = finding && seat && !area ? state.seats.filter(other => other.code && other.id !== seat.id && !other.areaId)
     .map(other => ({ seat: other, distance: Math.hypot((seat.x - other.x) * mapView.plan.horizontalScale, seat.y - other.y) }))
     .sort((a, b) => a.distance - b.distance || codeOrder.compare(a.seat.code, b.seat.code))
     .slice(0, 3).map(item => item.seat) : [];

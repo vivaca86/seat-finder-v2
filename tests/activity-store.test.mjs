@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-const source = readFileSync(new URL("../cloud-store.js", import.meta.url), "utf8")
+const source = (readFileSync(new URL("../public-lookup.js", import.meta.url), "utf8")
+  .split("function singleKey")[0] + "\n" + readFileSync(new URL("../cloud-store.js", import.meta.url), "utf8"))
   .replace(/^import [^;]+;$/gm, "").replace(/^export /gm, "");
 
 function storeFixture() {

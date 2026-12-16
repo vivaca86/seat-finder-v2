@@ -5,6 +5,14 @@
 body {
   margin: 0;
 }
+main [role="status"] {
+  margin: 0 1rem;
+  max-width: min(22rem, 85vw);
+  font: 500 0.96rem/1.6 system-ui, sans-serif;
+  color: #364760;
+  text-align: center;
+  word-break: keep-all;
+}
 main {
   display: grid;
   place-items: center;

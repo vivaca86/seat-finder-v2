@@ -1,19 +1,21 @@
 # 좌석 위치 공유 사이트
 
-공유 링크의 미리보기 제목은 ‘5N61 좌석 위치보기’ 형식입니다. 링크를 열면 선택한 좌석과 번호가 표시된 1600 × 1600 층 전체 도면을 볼 수 있습니다. 모바일은 두 손가락으로, PC는 휠이나 클릭으로 확대할 수 있습니다.
+공유 주소의 미리보기에는 ‘5N61 좌석 위치보기’처럼 짧은 제목만 표시합니다. 링크를 열면 브라우저가 해당 좌석 한 건과 번호가 없는 층 도면을 받아 1600 × 1600 이미지 한 장을 만듭니다. 모바일은 두 손가락, PC는 휠이나 클릭으로 확대할 수 있습니다.
 
-Node.js 22 이상, Python 3, Playwright Chromium이 있는 환경에서 저장소 루트에서 실행합니다. 빌드할 때 Pillow가 도면을 256색 PNG로 압축합니다.
+## 빌드
+
+Node.js 22 이상에서 저장소 루트를 기준으로 실행합니다. 빌드마다 비어 있거나 새로 만들 출력 폴더를 지정합니다.
 
 ```sh
-npm install --no-save --package-lock=false playwright
-npx playwright install chromium
-python -m pip install Pillow
-node share/build.mjs --origin https://seat-location-map.web.app --out share/public
+node share/build.mjs --origin https://seat-location-map.web.app --out share/public --snapshot /private/seats.json
 npx firebase-tools deploy --config share/firebase.json --project vivaca-seat-finder-v2 --only hosting
 ```
 
-기본 입력은 Firestore에서 읽은 2~9층 도면입니다. 확인한 백업을 쓰려면 빌드 명령에 `--snapshot <백업.json>`을 추가합니다. 백업은 층별 체크섬과 좌석 수를 확인하고, 두 입력 방식 모두 원본 번호와 렌더링에 사용한 번호를 대조합니다. 완료된 빌드만 출력 경로에 놓으므로 매번 새 폴더나 빈 폴더를 지정합니다. 다른 Python 실행 파일을 쓸 때는 `PYTHON` 환경 변수로 경로를 지정할 수 있습니다.
+`--snapshot`은 선택 사항입니다. 공개 폴더 밖에 보관한 백업을 지정하면 층별 체크섬, 좌석 수, 번호 중복을 확인합니다. 백업을 생략해도 빌드 과정에서 운영 데이터베이스에 접속하지 않습니다.
 
-별도 Playwright 설치 경로를 쓰는 환경에서는 `PLAYWRIGHT_MODULE`에 모듈 경로를, `PLAYWRIGHT_CHROMIUM_EXECUTABLE`에 Chromium 실행 파일을 지정할 수 있습니다. Linux CI에 브라우저 시스템 라이브러리가 없으면 `npx playwright install --with-deps chromium`을 사용합니다. 한글 표기를 위해 CI 이미지에 CJK 글꼴(예: Ubuntu의 `fonts-noto-cjk`)을 설치합니다.
+## 링크와 정보 보호
 
-공유 주소의 `r`은 복사할 당시의 층 도면 버전이며, 버전을 알 수 없으면 0입니다. 이전에 보낸 `v` 형식의 주소도 열 수 있습니다. 이미지 배포 이후에 수정한 층이나 새 번호로 공유하면, 받는 사람의 브라우저에서 해당 층을 한 번 읽어 최신 이미지 한 장을 그립니다.
+- 미리보기 제목은 등록 여부와 관계없이 2~9층, N/S, 1~120의 모든 조합에 똑같은 형식을 사용합니다. 다른 번호는 공통 페이지에서 열립니다.
+- 현재의 `?r=`, 이전의 `?v=` 및 `/s/~…` 주소가 모두 최신 단건 조회를 거칩니다. 조회 실패 시 이전 이미지로 돌아가지 않습니다.
+- 배포 폴더에는 좌석 목록, 점검 파일, 개별 PNG를 저장하지 않습니다. 좌석 번호가 표시된 이미지는 수신자 브라우저의 메모리에서 생성합니다.
+- `public-lookup.js`와 `firebase-config.js`는 저장소 루트에서 복사합니다. 단건 조회에 필요한 서버 측 규칙과 데이터가 먼저 준비되어야 합니다.

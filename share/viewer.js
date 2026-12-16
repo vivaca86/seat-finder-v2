@@ -1,16 +1,7 @@
 "use strict";
 
-// Plain HTML keeps the bitmap available as a link without offering it as a chat thumbnail.
-const mapFile = document.getElementById("map-file");
-const mapImage = mapFile
-  ? new Image(Number(mapFile.dataset.width), Number(mapFile.dataset.height))
-  : document.querySelector("main img");
-if (mapFile) {
-  mapImage.alt = mapFile.dataset.alt;
-  mapImage.draggable = false;
-  mapImage.src = mapFile.href;
-  mapFile.replaceWith(mapImage);
-}
+const mapImage = new Image(1600, 1600);
+mapImage.draggable = false;
 let scale = 1;
 let drag;
 
@@ -63,7 +54,7 @@ mapImage.addEventListener("lostpointercapture", () => {
   mapImage.classList.remove("dragging");
 });
 window.addEventListener("keydown", event => {
-  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!mapImage.isConnected || event.ctrlKey || event.metaKey || event.altKey) return;
   const next = { "+": scale * 1.25, "=": scale * 1.25, "-": scale / 1.25, "0": 1 }[event.key];
   if (next) {
     event.preventDefault();

@@ -250,21 +250,31 @@ function readLocalSeatData(floor) {
 
 function readSeatData(floor = state.floor) {
   const record = seatSync.records.get(floor);
-  return record ? validateSeatData(JSON.parse(record.layout), floor) : emptySeatData();
+  if (!record) return emptySeatData();
+  const layout = JSON.parse(record.layout);
+  if (record.public) {
+    // Keep the anonymous map complete for hit testing and the unregistered-chair legend.
+    // Numbered results are transient and must never enter the shared layout or the editor.
+    const codes = sameViewerFloor(viewerResult, floor, record) ? viewerResult.codes : null;
+    for (const seat of layout.seats) seat.code = codes?.get(seat.id) ?? "";
+  }
+  return validateSeatData(layout, floor);
 }
 
 function refreshSeatData() {
   try {
+    if (!sameViewerFloor(viewerResult)) viewerResult = null;
     Object.assign(state, readSeatData());
     showMessage(ui.storageMessage, "");
   } catch {
+    if (seatSync.records.get(state.floor)?.public) Object.assign(state, emptySeatData());
     showMessage(ui.storageMessage, "저장된 좌석 정보를 읽을 수 없습니다.", "error");
   }
 }
 
 async function updateSeatData(update) {
   const floor = state.floor;
-  if (!seatSync.canEdit) return { error: "상단에서 편집 비밀번호를 입력해 주세요." };
+  if (!seatSync.canEdit || seatSync.records.get(floor)?.public) return { error: "상단에서 편집 비밀번호를 입력해 주세요." };
   if (seatSync.status !== "ready") return { error: "공유 저장에 연결되면 다시 저장하세요.", retryable: true };
   try {
     const result = await seatSync.store.updateCloudFloor(floor, (saved, revision) => {
@@ -324,6 +334,7 @@ function seatList(seats, onSelect, activeId) {
 function findMatches(query) {
   const qualified = seatPrefix.test(query);
   const matches = state.seats.filter(seat => {
+    if (!seat.code) return false;
     const code = codeKey(seat.code);
     return qualified ? code.startsWith(query) : code.includes(query);
   });
@@ -338,6 +349,92 @@ function findAddressUrl(floor, seat = "") {
   if (seat) url.searchParams.set("seat", seat);
   else url.searchParams.delete("seat");
   return url;
+}
+
+// Only the last result (including its nearby seats or suggestions) lives in memory.
+// The floor snapshot never needs to carry a directory of numbered seats.
+let viewerRequest = null;
+let viewerResult = null;
+
+function sameViewerFloor(item, floor = state.floor, record = seatSync.records.get(floor)) {
+  return item && record?.public && item.floor === floor && item.revision === record.revision;
+}
+
+function resetViewerLookup() {
+  if (viewerRequest) {
+    clearTimeout(viewerRequest.timer);
+    clearTimeout(viewerRequest.messageTimer);
+    ui.searchForm.removeAttribute("aria-busy");
+    viewerRequest = null;
+  }
+  if (sameViewerFloor(viewerResult)) {
+    for (const seat of state.seats) seat.code = "";
+  }
+  viewerResult = null;
+}
+
+function waitForViewerSeat(key, resume, preview = false) {
+  const floor = state.floor;
+  const record = seatSync.records.get(floor);
+  if (state.mode !== "find" || !record?.public) return false;
+  const matches = item => sameViewerFloor(item) && (key.id ? key.id === item.id : key.code === item.code);
+  if (matches(viewerResult)) return false;
+  if (matches(viewerRequest) && (!viewerRequest.timer || preview)) {
+    // Enter while the preview is in flight commits that response without a second request.
+    viewerRequest.resume = resume;
+    return true;
+  }
+  resetViewerLookup();
+  if (!key.id && (!key.code || key.code.length > 48 || key.code.length <= floor.length + 1 ||
+      seatPrefix.exec(key.code)?.[1] !== floor)) return false;
+  const request = viewerRequest = { floor, revision: record.revision, ...key, resume };
+  ui.searchForm.setAttribute("aria-busy", "true");
+  showMessage(ui.searchMessage, "");
+  presentQuery("");
+  const current = () => viewerRequest === request && state.mode === "find" && sameViewerFloor(request);
+  const load = async () => {
+    request.timer = null;
+    request.messageTimer = setTimeout(() => {
+      if (!current()) return;
+      showMessage(ui.searchMessage, "좌석을 찾고 있습니다…");
+      renderFind();
+    }, 600);
+    try {
+      const result = await seatSync.store.lookupSeat(floor, key);
+      if (!current()) return;
+      const { seat, nearby = [], matches = [], other } = result;
+      if ((key.id && key.id !== seat?.id) || (key.code && seat && codeKey(seat.code) !== key.code)) {
+        throw new Error("Seat changed during lookup");
+      }
+      const rows = seat ? [seat, ...nearby.slice(0, 3)] : [...matches.slice(0, 5), other].filter(Boolean);
+      // The guide and one-seat response can arrive on different sides of an edit.
+      const codes = new Map();
+      for (const row of rows) {
+        const point = state.seats.find(s => s.id === row.id);
+        if (!point || !row.code || point.zone !== row.zone || point.areaId !== row.areaId ||
+            point.x !== row.x || point.y !== row.y || point.spotId !== row.spotId) throw new Error("Seat map changed");
+        codes.set(row.id, row.code);
+      }
+      viewerResult = { floor, revision: request.revision, id: seat?.id, code: key.code ?? codeKey(seat.code), codes };
+      for (const row of state.seats) row.code = codes.get(row.id) ?? "";
+    } catch (error) {
+      if (!current()) return;
+      resetViewerLookup();
+      const limited = error?.code === "resource-exhausted" || error?.status === 429;
+      showMessage(ui.searchMessage, limited ? "조회가 많아 잠시 후 다시 검색해 주세요." :
+        "좌석을 불러오지 못했습니다. 다시 검색하거나 좌석을 눌러 주세요.", "error");
+      renderFind();
+      return;
+    }
+    clearTimeout(request.messageTimer);
+    viewerRequest = null;
+    showMessage(ui.searchMessage, "");
+    ui.searchForm.removeAttribute("aria-busy");
+    request.resume();
+  };
+  if (preview) request.timer = setTimeout(load, 180);
+  else void load();
+  return true;
 }
 
 let searchActivityTimer;
@@ -395,6 +492,11 @@ function rememberFindAddress(seat = "", { replace = false, results = null } = {}
 
 function chooseFindSeat(seat, options) {
   pendingFindAddress = null;
+  pendingSeatSearch = null;
+  if (waitForViewerSeat({ id: seat.id }, () => {
+    const found = state.seats.find(row => row.id === seat.id);
+    if (found) chooseFindSeat(found, options);
+  })) return;
   state.query = codeKey(seat.code);
   locateSeat(seat, options);
   rememberFindAddress(seat.code);
@@ -418,6 +520,9 @@ function finishFindAddress() {
   const target = pendingFindAddress;
   if (!target || state.mode !== "find" || state.floor !== target.floor ||
       (seatSync.status !== "ready" && !seatSync.records.has(target.floor))) return;
+  const query = target.seat ? codeKey(target.seat) : target.results?.query;
+  if (target.seat && seatSync.records.get(target.floor)?.public) ui.search.value = target.seat;
+  if (query && waitForViewerSeat({ code: query }, finishFindAddress)) return;
   pendingFindAddress = null;
   if (target.seat) {
     const seat = state.seats.find(s => codeKey(s.code) === codeKey(target.seat));
@@ -427,6 +532,7 @@ function finishFindAddress() {
       if (editorUI.dialog.open && pendingSeatEdit?.floor === target.floor) pendingSeatEdit.id = seat.id;
       rememberFindAddress(seat.code, { replace: true });
     } else {
+      ui.search.value = "";
       showMessage(ui.searchMessage, `${target.floor}층에서 해당 좌석을 찾을 수 없어 층 전체를 표시합니다.`);
       rememberFindAddress("", { replace: true });
     }
@@ -612,6 +718,7 @@ function chooseFloor(number, { restoring = false, keepSearch = false } = {}) {
   if (!floors.has(number) || ui.floorToggle.disabled || ui.floorPicker.hidden) return;
   setFloorMenu(false);
   if (keepSearch && number === state.floor) return;
+  resetViewerLookup();
   if (!setActiveFloor(number, { remember: false }) && state.layoutEdit) resetLayoutEditor();
   state.selectedId = null;
   state.query = "";
@@ -827,6 +934,10 @@ function renderRegister() {
 
 function renderRegistered() {
   ui.count.textContent = `${state.seats.length}석`;
+  if (state.mode !== "register" || !seatSync.canEdit || seatSync.records.get(state.floor)?.public) {
+    ui.registeredList.replaceChildren();
+    return;
+  }
   if (!ui.registeredPanel.open) return;
   ui.registeredList.replaceChildren(state.seats.length ? seatList(state.seats, editSeat, state.draft?.id ?? state.selectedId) :
     element("p", "empty-copy", "등록된 좌석이 없습니다."));
@@ -910,6 +1021,7 @@ function changeMode(mode, selectedSeat = null) {
   if (state.busy || state.mode === mode || (registering && !seatSync.canEdit)) return;
   recordSeatSearch(null);
   const previousSeat = registering ? selectedSeat : inspectorSelection().seat;
+  resetViewerLookup();
   pendingSeatSearch = null;
   sheetExpanded = false;
   state.mode = mode;
@@ -950,7 +1062,10 @@ function changeMode(mode, selectedSeat = null) {
   mapView.fit();
   if (!registering) {
     if (deferredFindAddress) restoreFindAddress();
-    else rememberFindAddress(previousSeat?.code, { replace: true });
+    else {
+      rememberFindAddress(previousSeat?.code, { replace: true });
+      if (previousSeat && seatSync.records.get(state.floor)?.public) refreshViewerSelection(previousSeat.id, true);
+    }
   }
   (registering || smallScreen.matches ? ui.canvas : ui.search).focus({ preventScroll: true });
 }
@@ -1334,6 +1449,13 @@ function waitForSeatSearch(query, action = "input") {
 }
 
 function showSeatSearch(query, action = "input", { showWholeFloor = true, focusMap = true } = {}) {
+  if (state.mode === "find" && seatSync.records.get(state.floor)?.public) {
+    const { zoom, center: { x, y } } = mapView;
+    if (waitForViewerSeat({ code: query }, () => showSeatSearch(query, action, {
+      showWholeFloor: showWholeFloor && zoom === mapView.zoom && x === mapView.center.x && y === mapView.center.y,
+      focusMap: focusMap && ui.searchForm.contains(document.activeElement)
+    }), action === "input")) return;
+  }
   const matches = requestedFloor(query) ? [] : findMatches(query);
   const exact = matches.length && codeKey(matches[0].code) === query ? matches[0] : null;
   if (!exact || action === "input") {
@@ -1359,6 +1481,7 @@ function showSeatSearch(query, action = "input", { showWholeFloor = true, focusM
 }
 
 function clearFindSearch() {
+  resetViewerLookup();
   recordSeatSearch(null);
   pendingSeatSearch = null;
   pendingFindAddress = null;
@@ -1383,6 +1506,7 @@ function updateSearchInput() {
     return;
   }
   if (requestedFloor(query)) {
+    resetViewerLookup();
     recordSeatSearch(null);
     pendingSeatSearch = null;
     presentQuery(query);
@@ -1447,8 +1571,10 @@ document.addEventListener("keydown", event => {
 });
 ui.searchForm.addEventListener("submit", event => {
   event.preventDefault();
+  pendingFindAddress = null;
   const query = currentSeatSearch();
   if (!query) {
+    resetViewerLookup();
     ui.search.setAttribute("aria-invalid", "true");
     showMessage(ui.searchMessage, "좌석 번호 또는 층을 입력하세요.", "error");
     presentQuery("");
@@ -1701,10 +1827,26 @@ ui.zoomOut.addEventListener("click", () => mapView.zoomByStep(1 / 1.4));
 ui.reset.addEventListener("click", () => mapView.fit());
 ui.registeredPanel.addEventListener("toggle", renderRegistered);
 
+function refreshViewerSelection(id, wasInAddress) {
+  if (waitForViewerSeat({ id }, () => refreshViewerSelection(id, wasInAddress))) return;
+  const seat = state.seats.find(entry => entry.id === id);
+  if (!seat?.code) return;
+  alignSearchZone(seat);
+  state.query = codeKey(seat.code);
+  locateSeat(seat, { showWholeFloor: false, fillInput: currentSeatSearch() !== state.query });
+  if (wasInAddress) rememberFindAddress(seat.code, { replace: true });
+}
+
 function renderUpdatedSeatData() {
   const oldSeat = state.mode === "find" && state.seats.find(entry => entry.id === state.selectedId);
   const wasInAddress = oldSeat && new URL(location.href).searchParams.get("seat") === oldSeat.code;
+  const previousResult = viewerResult;
   refreshSeatData();
+  if (viewerRequest && !sameViewerFloor(viewerRequest)) {
+    const pending = viewerRequest;
+    resetViewerLookup();
+    if (state.mode === "find" && state.floor === pending.floor) pending.resume();
+  }
   finishFindAddress();
   if (state.spotEdit?.mode === "remove" && state.spotEdit.point &&
       JSON.stringify(state.spotEdit.removal) !== JSON.stringify(resolveSpotRemoval(state.spotEdit.point))) {
@@ -1715,7 +1857,9 @@ function renderUpdatedSeatData() {
   if (layoutChange) showMessage(layoutUI.message, layoutChange, "error");
   if (state.mode === "find" && state.selectedId) {
     const seat = state.seats.find(entry => entry.id === state.selectedId);
-    if (!seat) {
+    if (seat && !seat.code && seatSync.records.get(state.floor)?.public) {
+      refreshViewerSelection(seat.id, wasInAddress);
+    } else if (!seat) {
       state.selectedId = null;
       state.query = currentSeatSearch();
     } else {
@@ -1725,7 +1869,11 @@ function renderUpdatedSeatData() {
         state.query = codeKey(seat.code);
       }
     }
-    if (wasInAddress && oldSeat.code !== seat?.code) rememberFindAddress(seat?.code, { replace: true });
+    if (!viewerRequest && wasInAddress && oldSeat.code !== seat?.code) rememberFindAddress(seat?.code, { replace: true });
+  }
+  if (previousResult && !viewerResult && !viewerRequest && state.mode === "find" &&
+      !state.selectedId && state.query && state.query === currentSeatSearch()) {
+    showSeatSearch(state.query, "input", { showWholeFloor: false, focusMap: false });
   }
   const pending = pendingSeatSearch;
   if (pending && (seatSync.records.has(state.floor) || seatSync.status === "ready")) {

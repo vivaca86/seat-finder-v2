@@ -13,6 +13,8 @@ service cloud.firestore {
     function hasEditorGrant(uid) {
       let grant = /databases/$(database)/documents/seatFinderEditors/$(uid);
       return exists(grant) && get(grant).data.issuedAt is timestamp
+        && 'client' in get(grant).data
+        && get(grant).data.issuedAt > request.time - duration.value(12, 'h')
         && activeEditorKey(get(grant).data.key);
     }
 
@@ -27,7 +29,8 @@ service cloud.firestore {
         && request.resource.data.layout.size() <= 950000
         && request.resource.data.imports is list
         && request.resource.data.revision is int
-        && request.resource.data.revision > 0;
+        && request.resource.data.revision > 0
+        && getAfter(/databases/$(database)/documents/sites/seat-finder/guide/$(floor)).data.revision == request.resource.data.revision;
     }
 
     function archivedBeforeUpdate(floor) {
@@ -36,22 +39,100 @@ service cloud.firestore {
       return getAfter(snapshot).data.record == resource.data;
     }
 
+    function validClient(id) {
+      return id is string && id.matches('^[A-Za-z0-9_-]{1,128}$');
+    }
+
+    match /seatFinderAttempts/{uid} {
+      function validAttempt() {
+        let a = request.resource.data;
+        return owns(uid) && a.keys().hasOnly(['editor','at','count','tier','proof'])
+          && validClient(a.editor) && a.at == request.time
+          && a.proof is string && a.proof.matches('^[a-f0-9]{64}$')
+          && a.count is int && a.count >= 1 && a.count <= 5
+          && a.tier is int && a.tier >= 0 && a.tier <= 2;
+      }
+      function nextAttempt() {
+        let old = resource.data;
+        let a = request.resource.data;
+        let delay = duration.value(old.tier == 0 ? 15 : old.tier == 1 ? 60 : 1440, 'm');
+        return old.count == 5
+          ? request.time >= old.at + delay && a.count == 1 && a.tier == (old.tier == 0 ? 1 : 2)
+          : a.count == old.count + 1 && a.tier == old.tier;
+      }
+      allow get: if owns(uid) || canEditSite();
+      allow list, delete: if canEditSite();
+      allow create: if validAttempt() && request.resource.data.count == 1 && request.resource.data.tier == 0;
+      allow update: if validAttempt() && nextAttempt();
+    }
+
     match /seatFinderEditors/{uid} {
+      // The attempt is committed before verifying the secret. A failed grant cannot roll the counter back.
+      function matchesAttempt(g) {
+        let attempt = get(/databases/$(database)/documents/seatFinderAttempts/$(g.client)).data;
+        return attempt.editor == uid && attempt.at >= request.time - duration.value(45, 's')
+          && attempt.proof == hashing.sha256(g.key + ':' + g.nonce).toHexString().lower();
+      }
       allow create, update: if owns(uid)
-        && request.resource.data.keys().hasOnly(['key', 'issuedAt'])
+        && request.resource.data.keys().hasOnly(['key', 'issuedAt', 'client', 'nonce'])
         && request.resource.data.issuedAt == request.time
+        && validClient(request.resource.data.client)
+        && request.resource.data.nonce is string && request.resource.data.nonce.size() == 36
+        && request.resource.data.key is string && request.resource.data.key.size() == 64
+        && matchesAttempt(request.resource.data)
         && activeEditorKey(request.resource.data.key);
       allow delete: if owns(uid);
     }
 
+    match /seatFinderLookups/{uid} {
+      function validTicket() {
+        let t = request.resource.data;
+        return owns(uid) && t.keys().hasOnly(['key','at','minute','minuteCount','hour','hourCount'])
+          && t.key is string && t.key.matches('^[2-9]_[ics]_[A-Za-z0-9_-]{1,320}$')
+          && t.at == request.time && t.minuteCount is int && t.hourCount is int
+          && t.minuteCount <= 36 && t.hourCount <= 180;
+      }
+      function init() {
+        let t = request.resource.data;
+        return t.minute == request.time && t.hour == request.time && t.minuteCount == 1 && t.hourCount == 1;
+      }
+      function next(start, count, minutes) {
+        let t = request.resource.data;
+        let old = resource.data;
+        return (t[start] == old[start] && t[count] == old[count] + 1)
+          || (request.time >= old[start] + duration.value(minutes, 'm') && t[start] == request.time && t[count] == 1);
+      }
+      allow get: if owns(uid);
+      allow create: if validTicket() && init();
+      allow update: if validTicket() && next('minute', 'minuteCount', 1) && next('hour', 'hourCount', 60);
+    }
+
+    match /sites/seat-finder/guide/{floor} {
+      allow read: if true;
+      allow create, update: if canEditSite() && floor.matches('^[2-9]$')
+        && request.resource.data.keys().hasOnly(['layout','revision','total'])
+        && request.resource.data.layout is string && request.resource.data.total is int
+        && request.resource.data.revision == getAfter(/databases/$(database)/documents/sites/seat-finder/floors/$(floor)).data.revision;
+    }
+
+    match /sites/seat-finder/answers/{key} {
+      function hasTicket(uid) {
+        let ticket = get(/databases/$(database)/documents/seatFinderLookups/$(uid)).data;
+        return ticket.key == key && ticket.at > request.time - duration.value(20, 's');
+      }
+      allow get: if request.auth != null && hasTicket(request.auth.uid);
+      allow create, update: if canEditSite() && request.resource.data.keys().hasOnly(['payload'])
+        && request.resource.data.payload is string && request.resource.data.payload.size() <= 8192;
+      allow delete: if canEditSite();
+    }
+
+    match /sites/seat-finder/private/review {
+      allow get: if canEditSite();
+    }
+
     match /sites/seat-finder/review-20261211/{issueId} {
       function isReviewIssue() {
-        return issueId in [
-          'f2-n63', 'f2-n64', 'f2-n65', 'f2-n66', 'f2-n67', 'f2-n68', 'f2-n69', 'f2-n70',
-          'f2-n71', 'f2-n72', 'f2-n73', 'f2-n74', 'f2-n90', 'f2-n91', 'f2-n92', 'f2-n93', 'f2-n94',
-          'f2-s24', 'f2-s25', 'f2-s26', 'f5-desk', 'f6-n15', 'f6-n16', 'f6-n62', 'f6-s10', 'f6-s11',
-          'f8-n98', 'f9-s50', 'f9-s78'
-        ];
+        return issueId in get(/databases/$(database)/documents/sites/seat-finder/private/review).data.ids;
       }
       allow list: if canEditSite();
       allow get: if canEditSite() && isReviewIssue();
@@ -78,7 +159,7 @@ service cloud.firestore {
     }
 
     match /sites/seat-finder/floors/{floor} {
-      allow read: if true;
+      allow read: if canEditSite();
       allow create: if validFloor(floor) && canEditSite() && request.resource.data.revision == 1;
       allow update: if validFloor(floor) && canEditSite()
         && request.resource.data.revision == resource.data.revision + 1

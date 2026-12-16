@@ -95,22 +95,67 @@ test("a delayed clipboard rejection cannot act on a newly selected seat", async 
   assert.match(button["aria-label"], /5N62/);
 });
 
-test("new and previously shared URLs load the live floor only when the static map is missing or older", async () => {
+async function openSharedLink(href, lookup = code => ({ floor: code[0], layout: { seats: [{ code }] } })) {
   const viewer = readFileSync(new URL("../share/live-map.js", import.meta.url), "utf8");
-  for (const [search, publishedRevision, expectedReads] of [
-    ["?r=0", 20, 0], ["?r=20", 20, 0], ["?r=21", 20, 1],
-    ["?view=full&v=19", 20, 0], ["?view=full&v=21", 20, 1],
-    ["?v=21", 20, 1], ["", 20, 0], ["?r=0", null, 1]
-  ]) {
-    let reads = 0;
-    const image = { style: {} }, message = { setAttribute() {} };
-    const main = { querySelector: selector => selector === "img" ? image : message,
-      setAttribute() {}, removeAttribute() {}, append() {} };
-    const tag = publishedRevision === null ? null : { content: String(publishedRevision) };
-    const document = { querySelector: selector => selector === "main" ? main : tag,
-      createElement: () => ({ remove() {} }) };
-    await runInNewContext(viewer, { document, URLSearchParams, location: { search, pathname: "/s/5N61" },
-      fetch: async () => { reads++; return { ok: false }; } });
-    assert.equal(reads, expectedReads, search);
+  const location = new URL(href, "https://seat.example");
+  const reads = [], rendered = [];
+  const message = { replaceWith(image) { this.image = image; } };
+  const main = { querySelector: () => message, removeAttribute(name) { this.removed = name; } };
+  const document = { querySelector: () => main };
+  const show = runInNewContext(route + "\n" + viewer.split("showSharedSeat(location.pathname,")[0] + "\nshowSharedSeat", {
+    atob, TextDecoder, location, document, URL: { createObjectURL: () => "blob:map" },
+    mapImage: { decode() {} }, prepareShareFloor() {},
+    renderShareSeat(code) {
+      rendered.push(code);
+      return { toBlob(callback) { callback({}); } };
+    }
+  });
+  await show(location.pathname, async code => {
+    reads.push(code);
+    return lookup(code);
+  });
+  assert.equal(main.removed, "aria-busy");
+  return { reads, rendered, message, document };
+}
+
+test("previous revisions and encoded links each resolve exactly one seat from the protected lookup", async () => {
+  for (const suffix of ["?r=0", "?r=21", "?view=full&v=19", "?v=21", "", "/"]) {
+    const { reads, rendered, message, document } = await openSharedLink("/s/5N061" + suffix);
+    assert.deepEqual(reads, ["5N061"]);
+    assert.deepEqual(rendered, ["5N061"]);
+    assert.equal(message.image.alt, "5N061 좌석 위치");
+    assert.equal(document.title, "5N061 좌석 위치보기");
+  }
+  const code = "5S가/나?#";
+  const { reads, rendered } = await openSharedLink("/s/~" + Buffer.from(code).toString("base64url"));
+  assert.deepEqual(reads, [code]);
+  assert.deepEqual(rendered, [code]);
+});
+
+test("invalid routes, mismatches and missing or extra seats never produce an image", async () => {
+  for (const bad of ["/s/invalid", "/s/5N", "/s/5N61/bad", "/s/~_"]) {
+    const { reads, rendered } = await openSharedLink(bad);
+    assert.deepEqual(reads, []);
+    assert.deepEqual(rendered, []);
+  }
+  for (const result of [null, { floor: "5", layout: { seats: [] } },
+    { floor: "4", layout: { seats: [{ code: "5N61" }] } },
+    { floor: "5", layout: { seats: [{ code: "5N62" }] } },
+    { floor: "5", layout: { seats: [{ code: "5N61" }, { code: "5N62" }] } }]) {
+    const { reads, rendered, message } = await openSharedLink("/s/5N61", () => result);
+    assert.deepEqual(reads, ["5N61"]);
+    assert.deepEqual(rendered, []);
+    assert.ok(message.textContent);
+  }
+});
+
+test("quota errors never fall back to an old image or retry a lookup", async () => {
+  for (const code of ["rate-limited", "resource-exhausted"]) {
+    const { reads, rendered, message } = await openSharedLink("/s/5N61?v=91", () => {
+      throw Object.assign(new Error("quota"), { code });
+    });
+    assert.deepEqual(reads, ["5N61"]);
+    assert.deepEqual(rendered, []);
+    assert.match(message.textContent, /조회가 많습니다/);
   }
 });

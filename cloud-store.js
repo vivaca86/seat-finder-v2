@@ -1,13 +1,25 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-app.js";
 import {
-  indexedDBLocalPersistence, inMemoryPersistence, initializeAuth, signInAnonymously, signOut
+  inMemoryPersistence, initializeAuth, signInAnonymously, signOut
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-auth.js";
 import {
-  collection, deleteDoc, doc, getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction,
+  collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, getFirestore, limit, onSnapshot, orderBy, query, runTransaction,
   serverTimestamp, setDoc, startAfter, where, writeBatch
 } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { planFloorRestore, planFloorUndo } from "./floor-history.js?v=shared-undo-1";
+
+import { reader, lookupSeat as getSingleSeat } from "./public-lookup.js";
+import { reserveAttempt, resetAttempts, activeBlocks, releaseBlock } from "./access-guard.js";
+import { projectionChanges, countSeatChanges } from "./seat-projection.mjs";
+
+export function prepareSearch() {
+  void reader().catch(() => {});
+}
+
+export function lookupSeat(floor, key) {
+  return getSingleSeat(floor, key);
+}
 
 const app = initializeApp(firebaseConfig, "seat-finder-v2");
 const auth = initializeAuth(app, { persistence: inMemoryPersistence });
@@ -15,15 +27,60 @@ const database = getFirestore(app);
 const sharedFloors = collection(database, "sites", "seat-finder", "floors");
 const floorUndo = collection(database, "sites", "seat-finder", "undo");
 
+let listener = null;
+let guide = null;
+function publish(snapshot, replace = false) {
+  if (snapshot) listener?.({ ...snapshot, replace });
+}
+
 export function watchLayouts(notify) {
-  let loaded = false;
-  let records = new Map();
-  return onSnapshot(sharedFloors, { includeMetadataChanges: true }, snapshot => {
-    if (!snapshot.metadata.fromCache) loaded = true;
-    if (loaded) records = new Map(snapshot.docs.map(entry => [entry.id, entry.data()]));
-    const status = snapshot.metadata.fromCache ? (loaded || !navigator.onLine ? "offline" : "starting") : "ready";
-    notify({ status, records });
-  }, () => notify({ status: "unavailable", records }));
+  listener = notify;
+  const guides = collection(database, "sites", "seat-finder", "guide");
+  const stop = onSnapshot(guides, { includeMetadataChanges: true }, snapshot => {
+    if (snapshot.metadata.fromCache && !guide) return;
+    guide = {
+      status: snapshot.metadata.fromCache ? "offline" : "ready",
+      records: new Map(snapshot.docs.map(entry => [entry.id, { ...entry.data(), imports: [], public: true }]))
+    };
+    if (!editorAttempt?.private) publish(guide);
+  }, () => {
+    if (!editorAttempt?.private) publish({ status: "unavailable", records: guide?.records ?? new Map() });
+  });
+  return () => {
+    if (listener === notify) listener = null;
+    stop();
+  };
+}
+
+function openPrivateLayouts(attempt) {
+  return new Promise((resolve, reject) => {
+    attempt.cancel = () => resolve(false);
+    attempt.stop = onSnapshot(sharedFloors, { includeMetadataChanges: true }, snapshot => {
+      if (editorAttempt !== attempt) return;
+      if (snapshot.metadata.fromCache && !attempt.private) return;
+      const first = !attempt.private;
+      attempt.private = true;
+      publish({
+        status: snapshot.metadata.fromCache ? "offline" : "ready",
+        records: new Map(snapshot.docs.map(entry => [entry.id, entry.data()]))
+      }, first);
+      resolve(true);
+    }, error => {
+      if (editorAttempt !== attempt) return;
+      if (attempt.private) globalThis.dispatchEvent(new Event("seat-session-expired"));
+      reject(error);
+    });
+  });
+}
+
+export async function listEditorBlocks() {
+  if (!editorAttempt?.verified) throw new Error("Editor access required");
+  return activeBlocks(database);
+}
+
+export async function unblockEditor(client, until) {
+  if (!editorAttempt?.verified) throw new Error("Editor access required");
+  return releaseBlock(database, client, until);
 }
 
 let editorAttempt = null;
@@ -77,6 +134,11 @@ export function disableEditor() {
   const old = editorAttempt;
   editorAttempt = null;
   if (!old) return;
+  old.stop?.();
+  old.cancel?.();
+  if (old.timer) clearTimeout(old.timer);
+  if (old.verified) globalThis.loadPrivateReview?.(null);
+  if (old.private) publish(guide ?? { status: "starting", records: new Map() }, true);
   // Reuse a tab's anonymous account only when it has no server grant. An
   // outstanding write or an offline cleanup retires that identity instead.
   void queueAuth(async () => {
@@ -123,18 +185,31 @@ export async function enableEditor(token, entryProtocol) {
       if (editorAttempt === attempt) attempt.user = (await signInAnonymously(auth)).user;
     });
     if (editorAttempt !== attempt) return false;
+    const reservation = await reserveAttempt(attempt.user.uid, key);
+    if (editorAttempt !== attempt) return false;
+    const { client, nonce } = reservation;
+    attempt.info = reservation.info;
     attempt.grant = doc(database, "seatFinderEditors", attempt.user.uid);
-    await setDoc(attempt.grant, { key, issuedAt: serverTimestamp() });
+    await setDoc(attempt.grant, { key, issuedAt: serverTimestamp(), client, nonce });
     if (editorAttempt !== attempt) return false;
     attempt.verified = true;
     void recordVerifiedEntry().catch(() => {});
-    return true;
+    const [, review] = await Promise.all([
+      resetAttempts(database, client),
+      getDocFromServer(doc(database, "sites", "seat-finder", "private", "review"))
+    ]);
+    if (editorAttempt !== attempt) return false;
+    globalThis.loadPrivateReview?.(review.data());
+    attempt.timer = setTimeout(() => {
+      if (editorAttempt === attempt) globalThis.dispatchEvent(new Event("seat-session-expired"));
+    }, 12 * 3600000);
+    return await openPrivateLayouts(attempt);
   } catch (error) {
     // The attempt started with either a brand-new or a confirmed cleared UID.
-    attempt.denied = Boolean(attempt.grant) && error.code === "permission-denied";
+    attempt.denied = !attempt.verified && Boolean(attempt.grant) && error.code === "permission-denied";
     if (editorAttempt === attempt) disableEditor();
     if (attempt.denied) {
-      throw Object.assign(new Error("Editor credential rejected", { cause: error }), { code: error.code, grantDenied: true });
+      throw Object.assign(new Error("Editor credential rejected", { cause: error }), { code: error.code, grantDenied: true, attemptInfo: attempt.info });
     }
     throw error;
   }
@@ -180,8 +255,6 @@ const activity = collection(database, "sites", "seat-finder", "activity");
 const activityId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const activitySeat = /^[2-9][NS][0-9]{1,46}$/;
 const activityPageSize = 30;
-let activityAuth;
-let activitySignIn;
 
 async function recordVerifiedEntry() {
   // Queue on this editor's connection before a quick exit can enqueue grant revocation.
@@ -193,14 +266,7 @@ async function recordVerifiedEntry() {
 }
 
 async function activityUser() {
-  if (!activityAuth) {
-    const reporter = initializeApp(firebaseConfig, "seat-finder-v2-reporter");
-    activityAuth = initializeAuth(reporter, { persistence: [indexedDBLocalPersistence, inMemoryPersistence] });
-  }
-  await activityAuth.authStateReady();
-  if (activityAuth.currentUser) return activityAuth.currentUser;
-  activitySignIn ??= signInAnonymously(activityAuth).finally(() => { activitySignIn = null; });
-  return (await activitySignIn).user;
+  return (await reader()).user;
 }
 
 export async function writeActivityEvents(events) {
@@ -274,6 +340,12 @@ export async function listCloudFloorHistory(floor, cursor = null) {
 }
 
 async function writeFloorVersion(transaction, reference, current, result, { clearUndo = false, historySnapshot } = {}) {
+  const affected = countSeatChanges(current, result.record);
+  if (affected >= 5 && !window.confirm(reference.id + "층 좌석 " + affected +
+      "개의 번호나 위치가 바뀌거나 좌석이 추가·삭제됩니다. 변경 전 자료는 복구 기록에 남습니다. 계속할까요?")) {
+    return { error: "좌석 변경을 취소했습니다." };
+  }
+  const changes = projectionChanges(reference.id, current, result.record);
   if (current) {
     const history = doc(reference, "history", String(current.revision));
     // A concurrent edit can make the prefetched revision stale on any transaction attempt.
@@ -290,6 +362,11 @@ async function writeFloorVersion(transaction, reference, current, result, { clea
   if (clearUndo) transaction.delete(undo);
   else transaction.set(undo, { layout: current?.layout ?? null, imports: current?.imports ?? [], revision: result.record.revision });
   transaction.set(reference, result.record);
+  for (const [path, value] of changes) {
+    const ref = doc(database, path);
+    if (value) transaction.set(ref, value);
+    else transaction.delete(ref);
+  }
   return { ...result, committed: true };
 }
 

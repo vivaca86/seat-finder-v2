@@ -16,7 +16,7 @@ function syncSearchMessage() {
 }
 
 function acceptSharedFloor(floor, record) {
-  if (!record) return;
+  if (!record || (!seatSync.canEdit && seatSync.records.get(floor)?.public && !record.public)) return;
   const current = seatSync.records.get(floor);
   if (!current || record.revision >= current.revision) seatSync.records.set(floor, record);
 }
@@ -320,13 +320,26 @@ async function submitEditorPassword(event) {
     if (pendingSeatEdit === entry && editorUI.dialog.open) {
       const denied = error.code === "permission-denied";
       if (denied) {
-        entry.denied = true;
+        entry.denied = !error.attemptInfo;
         editorUI.password.setAttribute("aria-invalid", "true");
-        checkEditorScreen(entry);
+        if (entry.denied) checkEditorScreen(entry);
       }
-      showMessage(editorUI.message, denied ? "편집 권한을 확인하지 못했습니다. 비밀번호를 다시 입력하거나 최신 화면을 열어 주세요." :
-        "편집 권한을 연결할 수 없습니다. 다시 시도해 주세요.", "error");
+      const info = error.attemptInfo;
+      let message;
+      if (info?.count === 5) {
+        const date = new Date(info.until).toLocaleString("ko-KR", {
+          month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
+        });
+        message = "비밀번호를 5회 틀려 이 브라우저의 편집만 잠겼습니다. " + date +
+          " 이후 다시 시도하거나 관리자에게 해제 번호 " + info.label + "를 알려 주세요.";
+      } else if (info) {
+        message = "비밀번호가 맞지 않습니다." + (info.count >= 3
+          ? " " + (5 - info.count) + "회 더 틀리면 " + ["15분", "1시간", "24시간"][info.tier] + " 동안 편집이 잠깁니다." : "");
+      }
+      showMessage(editorUI.message, message ?? (denied ? "편집 권한을 확인하지 못했습니다. 비밀번호를 다시 입력하거나 최신 화면을 열어 주세요." :
+        "편집 권한을 연결할 수 없습니다. 다시 시도해 주세요."), "error");
       editorUI.password.focus();
+      editorUI.password.select?.();
     }
   } finally {
     if (pendingSeatEdit === entry) {
@@ -336,11 +349,11 @@ async function submitEditorPassword(event) {
   }
 }
 
-function receiveSeatSync({ status, records }) {
+function receiveSeatSync({ status, records, replace = false }) {
   if (status === "ready") Object.assign(seatSync, { lastReceivedAt: new Date(), waitingForServer: false });
   const previous = seatSync.records;
   const next = new Map(records);
-  for (const [floor, record] of previous) {
+  if (!replace) for (const [floor, record] of previous) {
     const current = next.get(floor);
     if (current ? current.revision < record.revision : status !== "ready") next.set(floor, record);
   }
@@ -354,6 +367,8 @@ function setSeatEditor(canEdit) {
   if (!canEdit) {
     globalThis.seatActivity?.close();
     globalThis.seatReview?.close();
+    document.getElementById("block-dialog")?.close?.();
+    document.getElementById("block-list")?.replaceChildren?.();
     seatSync.store?.disableEditor();
     if (syncUI.dialog.open) syncUI.dialog.close();
     if (!state.busy && state.mode === "register") changeMode("find");
@@ -534,7 +549,7 @@ function bindEditorAccess() {
   });
 }
 
-const seatStoreUrl = "./cloud-store.js?v=seat-review-1";
+const seatStoreUrl = "./cloud-store.js?v=protected-view-1";
 let seatStoreLoadFailed = false, seatStoreConnecting = false;
 let floorSubscription = null, seatRetryTimer = null, seatRetryDelay = 1000;
 
@@ -598,6 +613,7 @@ async function connectSeatStore() {
 }
 
 function startSeatSync() {
+  document.getElementById("search-code")?.addEventListener("focus", () => seatSync.store?.prepareSearch?.(), { passive: true });
   bindFloorRecovery();
   bindEditorAccess();
   syncUI.open.addEventListener("click", () => openSeatSync());

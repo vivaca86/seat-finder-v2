@@ -694,7 +694,13 @@ body[data-mode="register"] .guide-nav .search-wrap { display: none; }
 #activity-list :is([data-kind="search"], [data-kind="auth_success"]) > span { color: var(--accent); }
 #activity-list :is([data-kind="search_miss"], [data-kind="auth_failure"]) > span { color: #a3322a; }
 .activity-actions { display: flex; flex: none; justify-content: space-between; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
-.activity-actions .button { min-height: 44px; }
+.activity-actions .button { min-height: 44px; padding-inline: clamp(7px, 2vw, 16px); }
+.activity-actions { flex-wrap: wrap; }
+#block-list { margin-block: 12px; max-height: 46dvh; overflow-y: auto; }
+#block-list > div { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+#block-list strong { font: bold 16px ui-monospace, monospace; }
+#block-list span { flex: 1; font-size: 13px; }
+#block-list .button { min-height: 44px; }
 
 @media (max-width: 760px) {
   .site-header { height: calc(51px + env(safe-area-inset-top)); padding-inline: max(16px,env(safe-area-inset-left)) max(11px,env(safe-area-inset-right)); gap: 8px; }

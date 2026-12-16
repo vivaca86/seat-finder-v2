@@ -1,4 +1,4 @@
-// Published previews and maps for newly shared seats use this same projection.
+// Render the selected point over the unnumbered floor in the recipient's browser.
 const shareCanvas = document.getElementById("share-map") ?? document.createElement("canvas");
 shareCanvas.width = shareCanvas.height = 1600;
 let shareFloor;
