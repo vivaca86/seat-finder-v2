@@ -20,7 +20,7 @@ class Node extends EventTarget {
 }
 
 function fixture() {
-  const ids = ["open", "dialog", "list", "status", "refresh", "more", "close"];
+  const ids = ["open", "dialog", "list", "status", "refresh", "more", "close", "delivery"];
   const ui = Object.fromEntries(ids.map(id => [id, new Node()]));
   const document = Object.assign(new EventTarget(), {
     hidden: false, getElementById: id => ui[id.slice("activity-".length)], createElement: () => new Node()
@@ -93,6 +93,7 @@ test("queue is bounded offline, flushes in batches, and retains IDs on retry", a
   await f.tick(10000);
   assert.deepEqual(f.writes.map(batch => batch.length), [20, 20, 20, 20]);
   assert.equal(f.writes[0][0].seat, "9S61");
+  assert.match(f.ui.delivery.textContent, /60건/);
   assert.equal(attempts[0], attempts[1]);
   assert.equal(f.timers.size, 0);
 });
@@ -108,6 +109,8 @@ test("background flush is not duplicated, unavailable logging eventually stops r
   await settle();
   await f.tick(60000);
   assert.equal(calls, 3);
+  assert.equal(f.ui.delivery.hidden, false);
+  assert.match(f.ui.delivery.textContent, /1건/);
   assert.equal(f.timers.size, 0);
   assert.equal(f.reads.length, 0);
 });

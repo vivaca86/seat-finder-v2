@@ -123,9 +123,13 @@ function sameSeatCoordinates(a, b) {
   return Boolean(a && b && Math.abs(a.x - b.x) < 0.00001 && Math.abs(a.y - b.y) < 0.00001);
 }
 
-function seatRosterError(seats) {
+function seatRosterError(seats, floor) {
   const ids = new Set(), codes = new Set();
   for (const seat of seats) {
+    if (floor) {
+      const mismatch = SeatCodePolicy.error(floor, seat);
+      if (mismatch) return mismatch;
+    }
     const code = codeKey(seat.code);
     if (!seat.id.trim() || !code) return "빈 등록 좌석 ID 또는 번호가 있습니다.";
     if (ids.has(seat.id) || codes.has(code)) return `${seat.code} 좌석의 ID 또는 번호가 중복됩니다.`;
@@ -186,7 +190,7 @@ function seatLinks(layout, floor, legacySeatsToCheck = null) {
 }
 
 function retainedSeatError(original, revised, floor, allowAdded = false) {
-  const rosterError = seatRosterError(original.seats) || seatRosterError(revised.seats);
+  const rosterError = seatRosterError(original.seats, floor) || seatRosterError(revised.seats, floor);
   if (rosterError) return rosterError;
   if (!allowAdded && original.seats.length !== revised.seats.length) return "등록 좌석 수가 달라졌습니다.";
   const before = seatLinks(original, floor);
@@ -250,7 +254,7 @@ function readLocalSeatData(floor) {
 
 function readSeatData(floor = state.floor) {
   const record = seatSync.records.get(floor);
-  if (!record) return emptySeatData();
+  if (!record || (seatSync.canEdit === false && !record.public)) return emptySeatData();
   const layout = JSON.parse(record.layout);
   if (record.public) {
     // Keep the anonymous map complete for hit testing and the unregistered-chair legend.
@@ -274,23 +278,31 @@ function refreshSeatData() {
 
 async function updateSeatData(update) {
   const floor = state.floor;
+  const epoch = seatSync.epoch;
+  const expired = () => !seatSync.canEdit || epoch !== seatSync.epoch;
+  const ended = { error: "편집이 끝났습니다. 다시 편집할 때 저장 결과를 확인하세요.", retryable: true };
   if (!seatSync.canEdit || seatSync.records.get(floor)?.public) return { error: "상단에서 편집 비밀번호를 입력해 주세요." };
   if (seatSync.status !== "ready") return { error: "공유 저장에 연결되면 다시 저장하세요.", retryable: true };
   try {
     const result = await seatSync.store.updateCloudFloor(floor, (saved, revision) => {
+      if (expired()) return ended;
       const layout = saved ? validateSeatData(saved, floor) : emptySeatData();
       const result = update(layout, revision) ?? {};
       if (result.error) return result;
+      const rosterError = seatRosterError(layout.seats, floor);
+      if (rosterError) return { error: rosterError };
       layout.groups = normalizeDeskGroups(layout.groups, layout, floor);
       layout.seats.sort((a, b) => codeOrder.compare(a.code, b.code));
       return { ...result, layout };
     }, [], seatSync.records.get(floor)?.revision);
+    if (expired()) return ended;
     if (!result.error) {
-      acceptSharedFloor(floor, result.record);
+      acceptSharedFloor(floor, result.record, epoch);
       if (state.floor === floor) refreshSeatData();
     }
     return result;
   } catch (error) {
+    if (expired()) return ended;
     if (error.code !== "permission-denied") throw error;
     setSeatEditor(false);
     return { error: "상단에서 편집 비밀번호를 다시 입력해 주세요." };
@@ -400,7 +412,7 @@ function waitForViewerSeat(key, resume, preview = false) {
       renderFind();
     }, 600);
     try {
-      const result = await seatSync.store.lookupSeat(floor, key);
+      const result = await seatSync.store.lookupSeat(floor, key, current);
       if (!current()) return;
       const { seat, nearby = [], matches = [], other } = result;
       if ((key.id && key.id !== seat?.id) || (key.code && seat && codeKey(seat.code) !== key.code)) {
@@ -1018,7 +1030,7 @@ function renderPins() {
 
 function changeMode(mode, selectedSeat = null) {
   const registering = mode === "register";
-  if (state.busy || state.mode === mode || (registering && !seatSync.canEdit)) return;
+  if ((state.busy && (registering || seatSync.canEdit)) || state.mode === mode || (registering && !seatSync.canEdit)) return;
   recordSeatSearch(null);
   const previousSeat = registering ? selectedSeat : inspectorSelection().seat;
   resetViewerLookup();
@@ -1048,7 +1060,8 @@ function changeMode(mode, selectedSeat = null) {
   ui.registeredPanel.hidden = !registering;
   ui.mapPanel.hidden = false;
   ui.mapFooter.hidden = !registering;
-  ui.search.value = registering ? "" : previousSeat?.code ?? "";
+  // A private number can only reappear after the public lookup validates it.
+  ui.search.value = "";
   showMessage(ui.searchMessage, "");
   showMessage(ui.registerMessage, "");
   showMessage(ui.spotMessage, "");
@@ -1063,7 +1076,7 @@ function changeMode(mode, selectedSeat = null) {
   if (!registering) {
     if (deferredFindAddress) restoreFindAddress();
     else {
-      rememberFindAddress(previousSeat?.code, { replace: true });
+      rememberFindAddress("", { replace: true });
       if (previousSeat && seatSync.records.get(state.floor)?.public) refreshViewerSelection(previousSeat.id, true);
     }
   }

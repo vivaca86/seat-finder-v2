@@ -35,8 +35,9 @@ function limited() {
 }
 
 // A short-lived server-validated ticket covers exactly one answer, including misses.
-async function fetchAnswer(key) {
+async function fetchAnswer(key, current) {
   const { user, db } = await reader();
+  if (!current()) return null;
   const ticket = doc(db, "seatFinderLookups", user.uid);
   const answer = doc(db, "sites", "seat-finder", "answers", key);
   for (let retry = 0; retry < 2; retry++) {
@@ -63,18 +64,21 @@ async function fetchAnswer(key) {
 }
 
 let tail = Promise.resolve();
-function requestAnswer(key) {
+function requestAnswer(key, current = () => true) {
   if (!key) return Promise.resolve(null);
-  const work = () => navigator.locks
-    ? navigator.locks.request("seat-lookup", () => fetchAnswer(key)) : fetchAnswer(key);
+  // Both queues may wait on another tab or a slow transaction. Only the most
+  // recent still-visible preview may consume a ticket after either wait.
+  const fetchIfCurrent = () => current() ? fetchAnswer(key, current) : null;
+  const work = () => !current() ? null : navigator.locks
+    ? navigator.locks.request("seat-lookup", fetchIfCurrent) : fetchIfCurrent();
   const result = tail.then(work);
   tail = result.catch(() => {});
   return result;
 }
 
-export async function lookupSeat(floor, { id, code }) {
+export async function lookupSeat(floor, { id, code }, current) {
   const key = id ? singleKey(floor, "i", id) : singleKey(floor, "c", code);
-  return (await requestAnswer(key)) ?? { seat: null, nearby: [] };
+  return (await requestAnswer(key, current)) ?? { seat: null, nearby: [] };
 }
 
 export async function loadShareMap(code) {
@@ -88,7 +92,7 @@ export async function loadShareMap(code) {
   if (!map.exists() || !result?.seat) return null;
   const { revision, layout } = map.data();
   const data = JSON.parse(layout);
-  if (!data.seats.some(s => s.id === result.seat.id && s.x === result.seat.x && s.y === result.seat.y)) {
+  if (!data.seats.some(s => ["id", "zone", "x", "y", "spotId", "areaId"].every(field => s[field] === result.seat[field]))) {
     throw new Error("지도가 변경됐습니다. 다시 열어 주세요.");
   }
   return { floor, revision, layout: { ...data, seats: [result.seat] } };

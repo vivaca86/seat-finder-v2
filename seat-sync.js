@@ -6,7 +6,8 @@ const editorUI = Object.fromEntries([
 ].map(name => [name, document.getElementById(`editor-${name}`)]));
 
 const seatSync = {
-  store: null, canEdit: false, status: "starting", records: new Map(),
+  store: null, canEdit: false, epoch: 0, editorEntry: null, pendingPrivate: null,
+  status: "starting", records: new Map(),
   undoRevisions: new Map(), stopUndo: null,
   legacy: null, unavailableSources: [], busy: false, unlocking: false
 };
@@ -15,8 +16,8 @@ function syncSearchMessage() {
   return seatSync.status === "starting" ? "공유 좌석 정보를 불러오는 중입니다." : "공유 저장에 연결할 수 없습니다.";
 }
 
-function acceptSharedFloor(floor, record) {
-  if (!record || (!seatSync.canEdit && seatSync.records.get(floor)?.public && !record.public)) return;
+function acceptSharedFloor(floor, record, epoch) {
+  if (!record || !seatSync.canEdit || epoch !== seatSync.epoch || record.public) return;
   const current = seatSync.records.get(floor);
   if (!current || record.revision >= current.revision) seatSync.records.set(floor, record);
 }
@@ -102,6 +103,8 @@ function renderFloorUndo() {
 
 async function undoFloorChange(confirmation) {
   const floor = state.floor, revision = currentUndoRevision();
+  const epoch = seatSync.epoch;
+  if (!seatSync.canEdit || (confirmation && confirmation.epoch !== epoch)) return;
   if (confirmation && (confirmation.floor !== floor || confirmation.revision !== revision)) {
     showMessage(ui.spotMessage, "확인하는 동안 도면이 바뀌었습니다. 최신 변경을 다시 확인해 주세요.", "error");
     return;
@@ -110,6 +113,7 @@ async function undoFloorChange(confirmation) {
   setBusy(true);
   try {
     const result = await seatSync.store.undoCloudFloor(floor, revision, emptySeatData(), Boolean(confirmation));
+    if (!seatSync.canEdit || epoch !== seatSync.epoch) return;
     if (result.error) {
       showMessage(ui.spotMessage, result.error, "error");
       return;
@@ -137,17 +141,18 @@ async function undoFloorChange(confirmation) {
       document.getElementById("undo-codes").replaceChildren(...details.map(line => element("li", "", line)));
       dialog.returnValue = "";
       dialog.addEventListener("close", () => {
-        if (dialog.returnValue === "undo") void undoFloorChange({ floor, revision });
+        if (dialog.returnValue === "undo") void undoFloorChange({ floor, revision, epoch });
       }, { once: true });
       dialog.showModal();
       return;
     }
-    acceptSharedFloor(floor, result.record);
+    acceptSharedFloor(floor, result.record, epoch);
     if (seatSync.undoRevisions.get(floor) === revision) seatSync.undoRevisions.delete(floor);
     rewindBatchRegistration(revision);
     renderUpdatedSeatData();
     showMessage(ui.spotMessage, `${floor}층 마지막 변경을 되돌렸습니다.`, "success");
   } catch (error) {
+    if (!seatSync.canEdit || epoch !== seatSync.epoch) return;
     if (error.code === "permission-denied") setSeatEditor(false);
     showMessage(ui.spotMessage, "변경을 되돌릴 수 없습니다. 공유 저장 연결을 확인해 주세요.", "error");
   } finally {
@@ -156,7 +161,8 @@ async function undoFloorChange(confirmation) {
 }
 
 async function downloadFloorBackup() {
-  if (syncUI.backup.disabled) return;
+  if (syncUI.backup.disabled || !seatSync.canEdit) return;
+  const epoch = seatSync.epoch;
   const exportedAt = new Date();
   // Capture every floor from the same in-memory snapshot before hashing or yielding.
   const rows = [...floors.keys()].sort(codeOrder.compare).map(floor => {
@@ -173,6 +179,7 @@ async function downloadFloorBackup() {
       const sha256 = await sha256Text(record.layout);
       return { floor, seatCount: layout.seats.length, sha256, record };
     }));
+    if (!seatSync.canEdit || epoch !== seatSync.epoch) return;
     const data = { format: "seat-finder-v2-backup", version: 1, exportedAt: exportedAt.toISOString(), floors: entries };
     const file = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const link = document.createElement("a");
@@ -313,7 +320,17 @@ async function submitEditorPassword(event) {
   try {
     if (entry.screenCheck) await entry.screenCheck;
     if (entry.outdated || pendingSeatEdit !== entry || !editorUI.dialog.open || state.mode !== "find") return;
-    const verified = await seatSync.store.enableEditor(`password:${password}`, "fresh-entry");
+    const store = seatSync.store;
+    const active = () => store === seatSync.store && (pendingSeatEdit === entry || seatSync.editorEntry === entry);
+    const verified = await store.enableEditor(`password:${password}`, "fresh-entry", {
+      onReview(data) { if (active()) globalThis.loadPrivateReview?.(data); },
+      onExpire() {
+        if (!active()) return;
+        if (seatSync.canEdit) window.dispatchEvent(new Event("seat-session-expired"));
+        else cancelPendingEditorEntry();
+      },
+      confirm(message) { return active() && seatSync.canEdit && window.confirm(message); }
+    });
     if (verified && pendingSeatEdit === entry) completeEditorEntry(entry);
   } catch (error) {
     if (error.grantDenied === true) globalThis.seatActivity?.record("auth_failure");
@@ -349,8 +366,17 @@ async function submitEditorPassword(event) {
   }
 }
 
-function receiveSeatSync({ status, records, replace = false }) {
-  if (status === "ready") Object.assign(seatSync, { lastReceivedAt: new Date(), waitingForServer: false });
+function receiveSeatSync({ status, records, replace = false, receivedAt, privateView = false }) {
+  if (privateView && !seatSync.canEdit) {
+    // The first private snapshot arrives while the password dialog is still open.
+    if (seatSync.unlocking) seatSync.pendingPrivate = { status, records, replace: true, privateView };
+    return;
+  }
+  if (!privateView && receivedAt) seatSync.lastReceivedAt = receivedAt;
+  if (!privateView && status === "ready") {
+    if (!receivedAt && !replace) seatSync.lastReceivedAt = new Date();
+    seatSync.waitingForServer = false;
+  }
   const previous = seatSync.records;
   const next = new Map(records);
   if (!replace) for (const [floor, record] of previous) {
@@ -363,18 +389,48 @@ function receiveSeatSync({ status, records, replace = false }) {
 }
 
 function setSeatEditor(canEdit) {
+  if (seatSync.canEdit !== canEdit) seatSync.epoch++;
   seatSync.canEdit = canEdit;
+  const epoch = seatSync.epoch;
+  if (canEdit && seatSync.pendingPrivate) {
+    const snapshot = seatSync.pendingPrivate;
+    seatSync.pendingPrivate = null;
+    receiveSeatSync(snapshot);
+  }
   if (!canEdit) {
+    seatSync.editorEntry = null;
+    seatSync.pendingPrivate = null;
+    seatSync.legacy = null;
+    seatSync.scan = null;
+    seatSync.unavailableSources = [];
+    globalThis.loadPrivateReview?.(null);
     globalThis.seatActivity?.close();
     globalThis.seatReview?.close();
     document.getElementById("block-dialog")?.close?.();
     document.getElementById("block-list")?.replaceChildren?.();
+    for (const id of ["undo-dialog", "group-dialog", "batch-dialog"]) {
+      const dialog = document.getElementById(id);
+      if (dialog?.open) dialog.close("cancel");
+    }
+    for (const id of ["undo-impact", "undo-codes", "group-impact", "recovery-impact", "recovery-summary",
+      "recovery-history-items", "recovery-message", "registered-list", "batch-problem", "batch-next",
+      "batch-message", "sync-message", "spot-review", "delete-question"]) {
+      document.getElementById(id)?.replaceChildren?.();
+    }
+    for (const id of ["batch-list", "batch-number", "register-code"]) {
+      const field = document.getElementById(id);
+      if (field) field.value = "";
+    }
+    // Drop private data even if a subsequently disconnected store cannot publish.
+    for (const [floor, data] of seatSync.records) if (!data.public) seatSync.records.delete(floor);
     seatSync.store?.disableEditor();
+    if (typeof refreshSeatData === "function") refreshSeatData();
     if (syncUI.dialog.open) syncUI.dialog.close();
-    if (!state.busy && state.mode === "register") changeMode("find");
+    if (state.mode === "register") changeMode("find");
   }
   if (canEdit && !seatSync.stopUndo) {
     seatSync.stopUndo = seatSync.store.watchFloorUndo(revisions => {
+      if (epoch !== seatSync.epoch || !seatSync.canEdit) return;
       seatSync.undoRevisions = revisions;
       renderFloorUndo();
     });
@@ -396,7 +452,7 @@ function sameGroupMembers(a, b) {
 }
 
 function mergeLegacySeatData(floor, local, saved) {
-  const rosterError = seatRosterError(local.seats);
+  const rosterError = seatRosterError(local.seats, floor);
   if (rosterError) return { error: `${floor}층: ${rosterError}` };
   if (!saved) {
     const spots = new Map(allSeatSpots(local, floor).map(spot => [spot.id, spot]));
@@ -475,6 +531,7 @@ function mergeLegacySeatData(floor, local, saved) {
 
 async function importLegacySeatData() {
   if (!seatSync.canEdit || seatSync.status !== "ready" || seatSync.busy || state.busy) return;
+  const epoch = seatSync.epoch;
   const pending = seatDataToImport();
   if (!pending.length) return;
   const imported = [];
@@ -484,17 +541,19 @@ async function importLegacySeatData() {
   renderSeatSync();
   try {
     for (const { floor, layout, importId, previousImports = [] } of pending) {
-      if (!seatSync.canEdit) return;
+      if (!seatSync.canEdit || epoch !== seatSync.epoch) return;
       try {
         const result = await seatSync.store.updateCloudFloor(floor,
           saved => mergeLegacySeatData(floor, layout, saved), [importId, ...previousImports]);
+        if (!seatSync.canEdit || epoch !== seatSync.epoch) return;
         if (result.error) {
           failed.push(result.error);
         } else {
-          acceptSharedFloor(floor, result.record);
+          acceptSharedFloor(floor, result.record, epoch);
           imported.push(`${floor}층`);
         }
       } catch {
+        if (!seatSync.canEdit || epoch !== seatSync.epoch) return;
         failed.push(`${floor}층 데이터를 옮길 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.`);
       }
     }
@@ -542,14 +601,23 @@ function bindEditorAccess() {
   clearLegacyEditorAddress();
   resumeFreshEditorScreen();
   window.addEventListener("hashchange", clearLegacyEditorAddress);
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", event => {
     cancelPendingEditorEntry();
     if (editorUI.dialog.open) editorUI.dialog.close();
     if (seatSync.canEdit) setSeatEditor(false);
+    if (event.persisted === false) {
+      const subscription = floorSubscription;
+      floorSubscription = null;
+      subscription?.stop?.();
+      clearTimeout(seatRetryTimer);
+      recoveryFrame?.remove();
+      recoveryFrame = null;
+    }
   });
 }
 
-const seatStoreUrl = "./cloud-store.js?v=protected-view-1";
+const seatStoreUrl = "./cloud-store.js?v=20261230";
+let recoveryFrame = null;
 let seatStoreLoadFailed = false, seatStoreConnecting = false;
 let floorSubscription = null, seatRetryTimer = null, seatRetryDelay = 1000;
 
@@ -565,7 +633,10 @@ async function loadSeatStore() {
   document.body.append(frame);
   try {
     await loaded;
-    return await frame.contentWindow.loadSeatModule(new URL(seatStoreUrl, document.baseURI).href);
+    const store = await frame.contentWindow.loadSeatModule(new URL(seatStoreUrl, document.baseURI).href);
+    recoveryFrame?.remove();
+    recoveryFrame = frame;
+    return store;
   } catch (error) {
     frame.remove();
     throw error;

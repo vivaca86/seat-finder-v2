@@ -86,6 +86,47 @@ test("only this editor session's committed writes receive quick undo across no-o
   assert.equal(records.get(floorsPath).revision, 5);
 });
 
+test("S07 · bulk approval is outside the transaction, survives SDK retries and rejects a newer revision", async () => {
+  for (const action of ["approve","cancel","concurrent"]) {
+    let version = 1, prompts = 0, inTransaction = false, writes = 0, passes = 0;
+    const ref = (_base, ...parts) => ({id:parts.at(-1)});
+    const tx = {
+      async get(r) {
+        return {id:r.id, data:()=>r.id==="6" ? {layout:'{"seats":[]}',imports:[],revision:version} : null};
+      },
+      set(){ writes++; }
+    };
+    const {api} = storeFixture({ collection:ref, doc:ref, countSeatChanges:()=>5,
+      runTransaction:async (_,operation)=>{
+        passes++;
+        inTransaction = true;
+        try {
+          await operation({...tx,set(){}});
+          return await operation(tx);
+        } finally { inTransaction = false; }
+      }
+    });
+    await api.enableEditor("fixture","fresh-entry", {confirm:()=>{
+      assert.equal(inTransaction,false);
+      assert.equal(writes,0);
+      prompts++;
+      if (action === "concurrent") version++;
+      return action !== "cancel";
+    }});
+    const result = await api.updateCloudFloor("6",()=>({layout:{seats:[1,2,3,4,5]}}));
+    assert.equal(prompts,1);
+    assert.equal(passes,action==="cancel"?1:2);
+    if (action==="approve") {
+      assert.equal(result.committed,true);
+      assert.ok(writes>0);
+    } else {
+      assert.ok(result.error);
+      assert.equal(writes,0);
+      if (action==="concurrent") assert.equal(result.stale,true);
+    }
+  }
+});
+
 test("every entry submits its supplied credential; a cleared anonymous identity can be reused", async () => {
   const { api, auth, grants, removed, behavior } = storeFixture();
   assert.equal(await api.enableEditor("fixture-alpha", "fresh-entry"), true);

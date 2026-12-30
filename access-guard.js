@@ -1,6 +1,6 @@
 import { collection, deleteDoc, doc, getDocsFromServer, query, runTransaction, serverTimestamp, where }
   from "https://www.gstatic.com/firebasejs/13.3.0/firebase-firestore.js";
-import { reader } from "./public-lookup.js";
+import { reader } from "./public-lookup.js?v=20261230";
 
 const waits = [15, 60, 1440];
 function info(client, { count, tier, at }) {

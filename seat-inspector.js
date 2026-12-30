@@ -125,7 +125,9 @@ function renderSeatInspector() {
     seatSync.status === "ready" || seatSync.records.has(state.floor) ? "이 층에는 아직 등록된 좌석이 없습니다." : syncSearchMessage();
   inspector["seat-context"].textContent = context;
   inspector["seat-title"].textContent = title;
-  inspector["seat-location"].textContent = location;
+  const latest = finding && seat && seatSync.status === "ready" && !seatSync.waitingForServer && seatSync.lastReceivedAt;
+  inspector["seat-location"].textContent = latest ? location + " · 수신 " +
+    latest.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false }) : location;
   document.body.classList.toggle("has-inspected-seat", Boolean(seat));
 
   const neighbors = finding && seat && !area ? state.seats.filter(other => other.code && other.id !== seat.id && !other.areaId)
@@ -195,6 +197,8 @@ function requestEditorEntry() {
 
 function cancelPendingEditorEntry() {
   if (!pendingSeatEdit) return;
+  seatSync.pendingPrivate = null;
+  globalThis.loadPrivateReview?.(null);
   pendingSeatEdit.screenController?.abort();
   pendingSeatEdit = null;
   seatSync.unlocking = false;
@@ -210,6 +214,7 @@ function completeEditorEntry(target) {
   seatSync.unlocking = false;
   try {
     const resume = editorUI["draft-resume"].checked;
+    seatSync.editorEntry = target;
     setSeatEditor(true);
     editorUI.dialog.close();
     if (resume && target.batchDraft) {

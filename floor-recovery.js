@@ -9,7 +9,7 @@ function recoveryLayout(raw, floor) {
       !raw.groups.every((group, index) => sameGroupMembers(group, data.groups[index])))) {
     throw new Error("책상 묶음에 없는 구성원이나 중복된 구성원이 있습니다.");
   }
-  const roster = seatRosterError(data.seats);
+  const roster = seatRosterError(data.seats, floor);
   if (roster) throw new Error(roster);
   return data;
 }
@@ -192,16 +192,18 @@ async function selectRecoveryFile() {
 
 async function applyFloorRecovery() {
   const session = floorRecovery, preview = session?.preview;
+  const epoch = seatSync.epoch;
   if (!preview || recoveryUI.apply.disabled || !seatSync.canEdit || session.saving) return;
   session.saving = true;
   setBusy(true);
   try {
     const result = await seatSync.store.restoreCloudFloor(session.floor, preview.base, preview.record, recoveryProtection);
+    if (epoch !== seatSync.epoch || !seatSync.canEdit || session !== floorRecovery) return;
     if (result.error) {
       showMessage(recoveryUI.message, result.error, "error");
       return;
     }
-    acceptSharedFloor(session.floor, result.record);
+    acceptSharedFloor(session.floor, result.record, epoch);
     session.preview = null;
     // A restore archives the version it replaced, so the previous page cursor is obsolete.
     session.cursor = null;
@@ -210,6 +212,7 @@ async function applyFloorRecovery() {
     const outcome = result.unchanged ? "이미 같은 도면입니다." : `${session.floor}층에 적용했습니다.`;
     showMessage(recoveryUI.message, `${outcome} 현재 버전은 v${result.record.revision}입니다.`, "success");
   } catch (error) {
+    if (epoch !== seatSync.epoch || !seatSync.canEdit || session !== floorRecovery) return;
     if (error.code === "permission-denied") setSeatEditor(false);
     showMessage(recoveryUI.message, "복구를 적용할 수 없습니다. 편집 권한과 연결 상태를 확인하세요.", "error");
   } finally {

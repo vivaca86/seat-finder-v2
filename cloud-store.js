@@ -9,16 +9,16 @@ import {
 import { firebaseConfig } from "./firebase-config.js";
 import { planFloorRestore, planFloorUndo } from "./floor-history.js?v=shared-undo-1";
 
-import { reader, lookupSeat as getSingleSeat } from "./public-lookup.js";
-import { reserveAttempt, resetAttempts, activeBlocks, releaseBlock } from "./access-guard.js";
-import { projectionChanges, countSeatChanges } from "./seat-projection.mjs";
+import { reader, lookupSeat as getSingleSeat } from "./public-lookup.js?v=20261230";
+import { reserveAttempt, resetAttempts, activeBlocks, releaseBlock } from "./access-guard.js?v=20261230";
+import { projectionChanges, countSeatChanges } from "./seat-projection.mjs?v=20261230";
 
 export function prepareSearch() {
   void reader().catch(() => {});
 }
 
-export function lookupSeat(floor, key) {
-  return getSingleSeat(floor, key);
+export function lookupSeat(floor, key, current) {
+  return getSingleSeat(floor, key, current);
 }
 
 const app = initializeApp(firebaseConfig, "seat-finder-v2");
@@ -40,11 +40,15 @@ export function watchLayouts(notify) {
     if (snapshot.metadata.fromCache && !guide) return;
     guide = {
       status: snapshot.metadata.fromCache ? "offline" : "ready",
+      receivedAt: snapshot.metadata.fromCache ? guide?.receivedAt : new Date(),
       records: new Map(snapshot.docs.map(entry => [entry.id, { ...entry.data(), imports: [], public: true }]))
     };
     if (!editorAttempt?.private) publish(guide);
   }, () => {
-    if (!editorAttempt?.private) publish({ status: "unavailable", records: guide?.records ?? new Map() });
+    // An editor uses another subscription. Preserve the failed status until
+    // the viewer resumes and its normal reconnect loop takes over.
+    guide = { status: "unavailable", records: guide?.records ?? new Map(), receivedAt: guide?.receivedAt };
+    if (!editorAttempt?.private) publish(guide);
   });
   return () => {
     if (listener === notify) listener = null;
@@ -62,12 +66,13 @@ function openPrivateLayouts(attempt) {
       attempt.private = true;
       publish({
         status: snapshot.metadata.fromCache ? "offline" : "ready",
+        privateView: true,
         records: new Map(snapshot.docs.map(entry => [entry.id, entry.data()]))
       }, first);
       resolve(true);
     }, error => {
       if (editorAttempt !== attempt) return;
-      if (attempt.private) globalThis.dispatchEvent(new Event("seat-session-expired"));
+      if (attempt.private) attempt.onExpire();
       reject(error);
     });
   });
@@ -136,8 +141,9 @@ export function disableEditor() {
   if (!old) return;
   old.stop?.();
   old.cancel?.();
+  old.projections?.clear();
   if (old.timer) clearTimeout(old.timer);
-  if (old.verified) globalThis.loadPrivateReview?.(null);
+  if (old.verified) old.onReview?.(null);
   if (old.private) publish(guide ?? { status: "starting", records: new Map() }, true);
   // Reuse a tab's anonymous account only when it has no server grant. An
   // outstanding write or an offline cleanup retires that identity instead.
@@ -162,13 +168,20 @@ export function disableEditor() {
   }).catch(() => {});
 }
 
-export async function enableEditor(token, entryProtocol) {
+export async function enableEditor(token, entryProtocol, hooks = {}) {
   if (legacyWatcher || entryProtocol !== "fresh-entry") {
     refreshLegacyEditor();
     throw Object.assign(new Error("Open the current editor to enter a password."), { code: "editor-update-required" });
   }
   disableEditor();
-  const attempt = { savedRevisions: new Map() };
+  // The module can live in a recovery iframe. Deliver sensitive notifications
+  // to the original host, not to the hidden frame's unrelated global object.
+  const attempt = {
+    savedRevisions: new Map(), projections: new Map(),
+    onExpire: hooks.onExpire ?? (() => globalThis.dispatchEvent(new Event("seat-session-expired"))),
+    onReview: hooks.onReview ?? (data => globalThis.loadPrivateReview?.(data)),
+    confirm: hooks.confirm ?? (message => window.confirm(message))
+  };
   editorAttempt = attempt;
   try {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
@@ -199,9 +212,9 @@ export async function enableEditor(token, entryProtocol) {
       getDocFromServer(doc(database, "sites", "seat-finder", "private", "review"))
     ]);
     if (editorAttempt !== attempt) return false;
-    globalThis.loadPrivateReview?.(review.data());
+    attempt.onReview(review.data());
     attempt.timer = setTimeout(() => {
-      if (editorAttempt === attempt) globalThis.dispatchEvent(new Event("seat-session-expired"));
+      if (editorAttempt === attempt) attempt.onExpire();
     }, 12 * 3600000);
     return await openPrivateLayouts(attempt);
   } catch (error) {
@@ -240,7 +253,7 @@ export function watchSeatReview(notify, onError) {
 export async function acknowledgeSeatReview(id) {
   const session = editorAttempt;
   if (!session?.verified) throw new Error("Editor access required");
-  if (typeof id !== "string" || !/^f[25689]-(?:[ns][0-9]{1,3}|desk)$/.test(id)) throw new Error("Invalid review ID");
+  if (typeof id !== "string" || !/^f[2-9]-(?:[ns][0-9]{1,3}|desk)$/.test(id)) throw new Error("Invalid review ID");
   if (!navigator.onLine) throw new Error("Review confirmation requires a connection");
   const ref = doc(seatReview, id);
   await runTransaction(database, async transaction => {
@@ -339,13 +352,16 @@ export async function listCloudFloorHistory(floor, cursor = null) {
   return { entries, cursor: page.size > historyPageSize ? entries[entries.length - 1].revision : null };
 }
 
-async function writeFloorVersion(transaction, reference, current, result, { clearUndo = false, historySnapshot } = {}) {
+async function writeFloorVersion(transaction, reference, current, result, { clearUndo = false, historySnapshot, approval } = {}) {
   const affected = countSeatChanges(current, result.record);
-  if (affected >= 5 && !window.confirm(reference.id + "층 좌석 " + affected +
-      "개의 번호나 위치가 바뀌거나 좌석이 추가·삭제됩니다. 변경 전 자료는 복구 기록에 남습니다. 계속할까요?")) {
-    return { error: "좌석 변경을 취소했습니다." };
+  if (approval && (approval.base !== (current?.revision ?? 0) || approval.layout !== result.record.layout)) {
+    return { error: "확인 중 좌석 자료가 바뀌었습니다. 최신 변경을 다시 확인해 주세요.", stale: true };
   }
-  const changes = projectionChanges(reference.id, current, result.record);
+  if (affected >= 5 && !approval) {
+    // No writes in this read-only pass. A transaction can retry automatically.
+    return { review: { base: current?.revision ?? 0, layout: result.record.layout, affected } };
+  }
+  const changes = projectionChanges(reference.id, current, result.record, editorAttempt?.projections);
   if (current) {
     const history = doc(reference, "history", String(current.revision));
     // A concurrent edit can make the prefetched revision stale on any transaction attempt.
@@ -370,10 +386,26 @@ async function writeFloorVersion(transaction, reference, current, result, { clea
   return { ...result, committed: true };
 }
 
-async function commitFloorChange(floor, update) {
+async function commitFloorChange(floor, update, remember = true) {
   const session = editorAttempt;
-  const result = await runTransaction(database, update);
-  if (result.committed && session?.verified && editorAttempt === session) {
+  const run = approval => runTransaction(database, async tx => {
+    if (session !== editorAttempt) throw new Error("Editor session ended");
+    const value = await update(tx, approval);
+    if (session !== editorAttempt) throw new Error("Editor session ended");
+    return value;
+  });
+  let result = await run();
+  if (session !== editorAttempt) throw new Error("Editor session ended");
+  if (result.review) {
+    const { review } = result;
+    if (!session?.verified || !session.confirm(floor + "층 좌석 " + review.affected +
+        "개의 번호나 위치가 바뀌거나 좌석이 추가·삭제됩니다. 변경 전 자료는 복구 기록에 남습니다. 계속할까요?")) {
+      return { error: "좌석 변경을 취소했습니다." };
+    }
+    result = await run(review);
+    if (session !== editorAttempt) throw new Error("Editor session ended");
+  }
+  if (remember && result.committed && session?.verified && editorAttempt === session) {
     const revision = result.record.revision;
     if (revision > (session.savedRevisions.get(floor) ?? 0)) session.savedRevisions.set(floor, revision);
   }
@@ -382,7 +414,7 @@ async function commitFloorChange(floor, update) {
 
 export function updateCloudFloor(floor, update, importIds = [], visibleRevision) {
   const reference = doc(sharedFloors, floor);
-  return commitFloorChange(floor, async transaction => {
+  return commitFloorChange(floor, async (transaction, approval) => {
     const [floorSnapshot, historySnapshot] = await Promise.all([
       transaction.get(reference),
       Number.isSafeInteger(visibleRevision) && visibleRevision > 0
@@ -399,29 +431,29 @@ export function updateCloudFloor(floor, update, importIds = [], visibleRevision)
       revision: (existing?.revision ?? 0) + 1
     };
     if (existing && !importIds.length && record.layout === existing.layout) return { ...result, record: existing };
-    return writeFloorVersion(transaction, reference, existing, { ...result, record }, { historySnapshot });
+    return writeFloorVersion(transaction, reference, existing, { ...result, record }, { historySnapshot, approval });
   });
 }
 
 export function undoCloudFloor(floor, revision, emptyLayout, confirmed = false) {
   const reference = doc(sharedFloors, floor);
   const undo = doc(floorUndo, floor);
-  return runTransaction(database, async transaction => {
+  return commitFloorChange(floor, async (transaction, approval) => {
     const [current, previous] = await Promise.all([transaction.get(reference), transaction.get(undo)]);
     const existing = current.data();
     const ownChange = editorAttempt?.savedRevisions.get(floor) === revision;
     const result = planFloorUndo(existing, previous.data(), revision, emptyLayout, confirmed, ownChange);
     if (!result.record) return result;
-    return writeFloorVersion(transaction, reference, existing, result, { clearUndo: true });
-  });
+    return writeFloorVersion(transaction, reference, existing, result, { clearUndo: true, approval });
+  }, false);
 }
 
 export function restoreCloudFloor(floor, expectedRevision, source, validate) {
   const reference = doc(sharedFloors, floor);
-  return commitFloorChange(floor, async transaction => {
+  return commitFloorChange(floor, async (transaction, approval) => {
     const current = (await transaction.get(reference)).data();
     const result = planFloorRestore(floor, current, expectedRevision, source, validate);
     if (!result.record || result.unchanged) return result;
-    return writeFloorVersion(transaction, reference, current, result);
+    return writeFloorVersion(transaction, reference, current, result, { approval });
   });
 }

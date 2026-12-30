@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { installLiveFallback } from "./install-live.mjs";
 import "../seat-share-path.js";
+import "../seat-code-policy.js";
 
 const floorIds = ["2", "3", "4", "5", "6", "7", "8", "9"];
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -25,6 +26,9 @@ export function readFloors(records) {
       if (typeof seat?.code !== "string") throw new Error(`${floor}층에 좌석 번호가 없습니다.`);
       const key = SeatSharePath.key(seat.code);
       if (!key.startsWith(floor)) throw new Error(`${floor}층과 좌석 번호가 일치하지 않습니다: ${key}`);
+      if (seat.zone !== undefined && SeatCodePolicy.error(floor, seat)) {
+        throw new Error(floor + "층 좌석의 층 또는 구역이 일치하지 않습니다.");
+      }
       SeatSharePath.path(key);
       return key;
     });

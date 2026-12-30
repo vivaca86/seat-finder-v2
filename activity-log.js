@@ -8,6 +8,14 @@
   const pending = [];
   const maxPending = 80;
   const batchSize = 20;
+  // Local counts only. Do not persist or duplicate search numbers here.
+  let unconfirmed = 0;
+  function updateDelivery() {
+    const label = document.getElementById("activity-delivery");
+    if (!label) return;
+    label.hidden = !unconfirmed;
+    label.textContent = unconfirmed ? "이 탭에서 전송 확인을 받지 못한 기록 " + unconfirmed + "건" : "";
+  }
   let timer, sending;
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -28,6 +36,8 @@
         // Logging is best effort, including during a network or storage outage.
       }
     }
+    unconfirmed += events.length;
+    updateDelivery();
   }
 
   function flush() {
@@ -51,7 +61,11 @@
     if (!id) return;
     const event = { id, kind, at: Date.now() };
     if (searching) event.seat = seat;
-    if (pending.length === maxPending) pending.shift();
+    if (pending.length === maxPending) {
+      pending.shift();
+      unconfirmed++;
+      updateDelivery();
+    }
     pending.push(event);
     scheduleFlush();
   }
@@ -149,6 +163,7 @@
     if (!canView() || ui.dialog.open) return;
     clearViewer();
     session = { loading: false, cursor: null };
+    updateDelivery();
     ui.dialog.showModal();
     void readPage(false);
   });
